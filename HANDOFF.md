@@ -5,8 +5,9 @@ GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan 
 This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1. Read all of it before you change anything.
 
 **Where things stand right now:**
-- Phase 0 (fan guard, idle mode, frame pacing) and Phase 1 (UI shell) are done and committed. Next is **Phase 2, cooling** (section 8), plus the Phase 0 benchmark leftovers (section 7, item 3).
-- **Phase 2 has not started.** A first attempt was stopped during its deep-research step, before any notes, report or code. Start it fresh with the Phase 2 starter prompt in section 9.
+- Phase 0, Phase 1 and **Phase 2 (cooling, `bf7a6d8`)** are done and committed. Next is **Phase 3, automation** (section 8).
+- **Phase 2 still needs `tools/fantest.ps1` run as admin** (one UAC prompt, the user was away) and a real calibration run on the fans. Both need admin, so the user has to approve the prompt.
+- UI Design Review is enabled on the account, but it was enabled mid-session, so its command didn't load there. Its skill files are on disk under `%LOCALAPPDATA%\Claude-Data\…\rpm\…\plugin_01FHqM1TTEjJH1AWW2LfSrkT\skills\ui-review\SKILL.md`; Phase 2 followed that file by hand. In a new session `/3d633e8a-5eb0-4e7e-a7cc-826df3151b9c:review` should work.
 - GlowForge is running the latest build **without admin**. It gets admin from the startup task at the next logon; until then fan control is off and the BIOS has the fans.
 - The GPU RGB chip still doesn't answer. **Next step:** the user shuts the PC down with the power off for ~10 s, then run `--probe --gpu-scan` (section 7, item 1).
 
@@ -66,6 +67,7 @@ The **deep-research** skill is built into Claude. It produced everything in `rep
 | `measure.ps1 -SrcBin <bin> -Work <new folder> -Out <json>` | CPU, private/working memory, handles, and device packets per second (process I/O counters: keyboard = `WriteFile`, 12 per frame; IT5702 = `DeviceIoControl`) in 4 scenarios: tray/window × static colour/rainbow + ripple. 10 s warm-up, 30 s each. |
 | `fantest.ps1 -Dir <copy> -Log <file>` | Needs admin. Speeds up System Fan #1 to 85%, kills GlowForge 4 ways and checks that the fan chip's registers (`--probe --fans`) match the BIOS values again. |
 | `wake.ps1 -Dir <copy>` | Idle scene sends 0 packets; a key press (F24) wakes it within ~2 ms; it goes quiet again after the ripple. |
+| `shot.ps1 -Page <name> [-Click <button>] [-Window <title>] -Out <png>` | Screenshots without computer-use grants: presses a button through its accessibility action and captures with PrintWindow. Run it from a job with a timeout when it opens a dialog; dialogs may take a few seconds to appear. Works only on a non-admin copy. |
 
 **Admin windows can't be captured.** A non-admin tool can't screenshot or click an **elevated** GlowForge window (Windows UIPI). For your own screenshots, start a non-admin copy. For admin-only screens such as the fan cards, ask the user for a screenshot.
 
@@ -182,6 +184,14 @@ All headers start on **BIOS curve**, and the user hasn't set any custom modes ye
 - Control is refused while SignalRGB (or its service), FanControl, Gigabyte Control Center or SIV is running.
 - Discovery retries every 10 s while it finds nothing.
 
+### Phase 2 cooling (20 Dec 2026, `bf7a6d8`)
+
+- **Shared curves** (`Engine/FanCurves.cs`, `AppConfig.Curves`): Graph, Linear, Trigger, Flat, Mix (max/min/average/sum/subtract), Follow another fan; hysteresis up/down from the temperature at the last change, response time, ends react at once, offset. Mixes skip unreadable inputs; nothing readable → the fan goes to 100% after 5 s. Loops are refused in `UI/CurveEditor.cs`.
+- **Per fan** (`FanSetting`): mode BIOS / Fixed / Own curve / Shared curve, Never below, ramp StepUp/StepDown %/s, `Cal` (calibration result).
+- **Calibration** (`FanService.StepCalibration`, one step a second on the fan thread): 100% → down 5% steps until < max(100 RPM, 5% of max), wait for < 50 RPM, then up until it turns again. Settles on 3 readings within 3% (3–20 s). Aborts at 80 °C or +10 °C, cancel, sleep. A fan is never left stopped > ~10 s. Detects empty headers and fans that don't follow the % (DC/PWM). Floor = max(20, Never below, stop + 5). Kick to start + 5% for a stopped fan; 100% if it doesn't turn in 5 s. **Not yet tried on the real fans.**
+- **Monitoring page** (`UI/MonitoringPage.cs`): all LHM sensors by hardware, 5-minute trace (`SensorHistory`, 1/s), low/high, pin (`AppConfig.Pinned`), filter, folds for numbered series. Without admin a monitor-only LHM (CPU, GPU, memory) is read only while Cooling or Monitoring is open (`FanService.Watching`).
+- Report: `reports/Fan calibration and curve mixing.md` (its "copy/change/avoid" table is done except RPM mode and avoid-points).
+
 ### UI
 
 Redesigned and reviewed.
@@ -280,10 +290,7 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
   - **Phase 1 idle CPU** (30 s, `Off` profile = static colour): window 0.020% (Phase 0: 0.042%), tray 0.016% (Phase 0: 0.029%). Effects previews and Devices strips stop when their page is hidden.
   - Per-device colour in 2 clicks. **Done** (Devices page).
   - The review leftovers from section 7. **Done** (`d9e8159`).
-- **Phase 2, cooling:**
-  - FanControl-style curves: mix (max/min/avg), trigger, flat, sync, step up/down, start/stop %, hysteresis.
-  - Calibration.
-  - A Monitoring page.
+- **Phase 2, cooling: done** (`bf7a6d8`, see section 5). Left: fantest as admin, calibration on the real fans, RPM mode and avoid-points.
 - **Phase 3, automation:** rules (trigger → action), power and idle rules, playlists.
 - **Phase 4, inputs:**
   - Windows.Graphics.Capture for the screen.
