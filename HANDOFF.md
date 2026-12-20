@@ -5,7 +5,7 @@ GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan 
 This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1. Read all of it before you change anything.
 
 **Where things stand right now:**
-- Phase 0, Phase 1, **Phase 2 (cooling, `bf7a6d8`)** and **Phase 3 (automation, `986bc18`)** are done and committed. Next is **Phase 4, inputs** (section 8).
+- Phase 0–3 are done. **Phase 4 (inputs)** is done; **Phase 5 (connect)** has the API, MCP and WLED done (section 8). Next: the rest of Phase 5/6.
 - The user asked (20 Dec 2026) to go through all phases in one run until the 5-hour usage reached 98%, without asking them anything while they were away.
 - **Phase 2 still needs `tools/fantest.ps1` run as admin** (one UAC prompt, the user was away) and a real calibration run on the fans. Both need admin, so the user has to approve the prompt.
 - UI Design Review is enabled on the account, but it was enabled mid-session, so its command didn't load there. Its skill files are on disk under `%LOCALAPPDATA%\Claude-Data\…\rpm\…\plugin_01FHqM1TTEjJH1AWW2LfSrkT\skills\ui-review\SKILL.md`; Phase 2 followed that file by hand. In a new session `/3d633e8a-5eb0-4e7e-a7cc-826df3151b9c:review` should work.
@@ -92,6 +92,7 @@ bin\Release\net10.0-windows10.0.22621.0\GlowForge.exe
 | `--probe --gpu` | Also tests the GPU RGB handshake. |
 | `--probe --fans` | Needs admin. Read-only: fan speeds and the fan chip's raw control registers. |
 | `--fan-guard`, `--fan-guard-launch` | Internal: used by `GlowForgeFanGuard.exe` (see fan control). |
+| `--mcp` | MCP server over stdio for AI assistants; forwards to the running app's local API (Settings › Local API must be on). |
 | `--probe --gpu-scan` | Reads 0x71 on I2C ports 0–3, and sends the 0xAB handshake only where a read worked (never 0xAA). |
 
 **Files and fallback:**
@@ -293,16 +294,15 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
   - The review leftovers from section 7. **Done** (`d9e8159`).
 - **Phase 2, cooling: done** (`bf7a6d8`, see section 5). Left: fantest as admin, calibration on the real fans, RPM mode and avoid-points.
 - **Phase 3, automation: done** (`986bc18`). `Engine/Automation.cs` (rules: app in front/running, full-screen, away, locked, time+days, battery, temperature → profile / brightness / lights off; first match per action wins; holds while true), `UI/AutomationPage.cs` (page + `RuleEditor`), `AppConfig.Rules`/`Playlist`, `LightEngine.BrightnessOverride`. `MainForm.Automate()` runs once a second: rules → per-profile app list → playlist → manual pick. Checked with test rules in a scratch copy (brightness rule on, "on now", 40%* in the player bar).
-- **Phase 4, inputs:**
-  - Windows.Graphics.Capture for the screen.
-  - Beat detection.
-  - Official game APIs (CS2/Dota GSI, LoL Live Client).
-  - Chroma emulation as a research spike.
+- **Phase 4, inputs: done.**
+  - Screen: **DXGI Desktop Duplication** (`Engine/ScreenCapture.cs`, Vortice.Direct3D11, MIT) with GPU mip downscaling, GDI fallback (`d89f558`). Chosen over Windows.Graphics.Capture: no capture border, no WinRT interop for whole-monitor capture. ~24 ms per grab here.
+  - Beat detection (`41f56f6`): bass spectral flux + adaptive threshold + BPM (`AudioState.Beat/Beats/Bpm`); Audio Pulse "Flash on beats". Offline test: 90/120/140 BPM → 89.4/120.0/142.2.
+  - Game events (`624f9e4`, `301ac63`): `Engine/Games.cs` — CS2 and Dota 2 GSI on 127.0.0.1:3127 (token `glowforge`), LoL Live Client polled while League runs; Game Events effect (Game tab); Settings › "Set up CS2 and Dota 2" writes the cfg files (Dota needs `-gamestateintegration`). **Not tried in a real match.**
+  - Chroma research: `reports/Razer Chroma emulation feasibility.md`. Recommended next: Chroma via RazerSdkReader (MIT, shared memory, needs Razer's Chroma SDK Core; test first that it works without Synapse 4), then a Logitech LIGHTSYNC shim (registry `ServerBinary` redirect + named pipe; native x86/x64 DLL), then screen-reading HUD presets (Valorant), GameSense last.
 - **Phase 5, connect:**
-  - A local REST API and MCP.
-  - An OpenRGB SDK server and client (localhost only).
-  - A LampArray ambient app.
-  - WLED/E1.31 and Hue.
+  - **Local REST API and MCP: done** (`a1276bf`). `Engine/Api.cs`: http://localhost:47330/api/v1 (state, sensors, fans; POST profile, profile/next, brightness, pause), off by default, Bearer token `ApiToken` in glowforge.json, requests with an Origin header refused. `Engine/Mcp.cs`: `GlowForge.exe --mcp`. Fans are read only by design.
+  - **WLED: done** (`301ac63`, `Drivers/Wled.cs`): Settings › WLED devices; DDP over UDP 4048. Tried only against a fake controller (`scratchpad/fakewled.py` pattern: HTTP /json/info + UDP listener).
+  - Left: an OpenRGB SDK server (so other apps can drive GlowForge's devices), E1.31, Hue (Entertainment API needs DTLS), LampArray ambient role (needs package identity, see the Chroma report).
 - **Phase 6, ship:**
   - Effect files.
   - Optional HTML effects (WebView2, opt-in, loaded only when used).
