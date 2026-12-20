@@ -129,6 +129,12 @@ public sealed class GameInput : IDisposable
         if (!(r.TryGetProperty("auth", out var auth) && auth.TryGetProperty("token", out var tok) && tok.GetString() == Token)) return;
         var s = Current().Copy();
         long now = Environment.TickCount64;
+        if (r.TryGetProperty("provider", out var prov) && prov.TryGetProperty("appid", out var app) && app.TryGetInt32(out int appId) && appId == 570)
+        {
+            ParseDota(r, s, now);
+            lock (l) state = s;
+            return;
+        }
         s.Game = "CS2";
         s.Updated = now;
         // the player shown is ourselves only when steamids match; spectating someone else is fine too
@@ -158,11 +164,36 @@ public sealed class GameInput : IDisposable
         lock (l) state = s;
     }
 
+    // Dota 2 sends the same kind of POST (provider.appid 570): hero health, alive, team, kills.
+    static void ParseDota(JsonElement r, GameState s, long now)
+    {
+        s.Game = "Dota 2";
+        s.Updated = now;
+        s.Bomb = ""; s.Flash = 0; s.Burning = 0;
+        if (r.TryGetProperty("hero", out var h))
+        {
+            if (h.TryGetProperty("alive", out var a) && a.ValueKind is JsonValueKind.True or JsonValueKind.False) s.Alive = a.GetBoolean();
+            s.Health = Num(h, "health_percent", 100) / 100f;
+            s.Armor = Num(h, "mana_percent", 0) / 100f;
+        }
+        if (r.TryGetProperty("player", out var p))
+        {
+            if (p.TryGetProperty("team_name", out var t)) s.Team = t.GetString() ?? "";
+            int k = (int)Num(p, "kills", s.Kills);
+            if (k > s.Kills) s.KillAt = now;
+            s.Kills = k;
+        }
+        if (r.TryGetProperty("map", out var m) && m.TryGetProperty("game_state", out var gs)) s.Round = gs.GetString() ?? "";
+    }
+
     static float Num(JsonElement e, string name, float dflt) => e.TryGetProperty(name, out var v) && v.TryGetSingle(out var f) ? f : dflt;
     GameState Current() { lock (l) return state; }
 
     // Where CS2's cfg folder is: Steam's library list, then each library's game folder.
-    public static string Cs2CfgFolder()
+    public static string Cs2CfgFolder() => GameFolder(Path.Combine("Counter-Strike Global Offensive", "game", "csgo", "cfg"));
+    public static string DotaCfgFolder() => GameFolder(Path.Combine("dota 2 beta", "game", "dota", "cfg"));
+
+    static string GameFolder(string sub)
     {
         var steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
         if (steam == null) return null;
@@ -173,20 +204,35 @@ public sealed class GameInput : IDisposable
                 libs.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
         foreach (var lib in libs.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var cfg = Path.Combine(lib, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg");
+            var cfg = Path.Combine(lib, "steamapps", "common", sub);
             if (Directory.Exists(cfg)) return cfg;
         }
         return null;
     }
 
     public static string Cs2CfgFile => Cs2CfgFolder() is { } d ? Path.Combine(d, "gamestate_integration_glowforge.cfg") : null;
+    public static string DotaCfgFile => DotaCfgFolder() is { } d ? Path.Combine(d, "gamestate_integration", "gamestate_integration_glowforge.cfg") : null;
 
-    // Writes the cfg file that tells CS2 to send its state here. Returns a message for the user.
-    public static string SetUpCs2()
+    // Writes the cfg files that tell CS2 and Dota 2 to send their state here. Returns a message for the user.
+    public static string SetUpGames()
     {
-        var file = Cs2CfgFile;
-        if (file == null) return "CS2 wasn't found in your Steam libraries.";
-        File.WriteAllText(file, $$"""
+        var done = new List<string>();
+        if (Cs2CfgFile is { } cs) { File.WriteAllText(cs, Cfg(cs2: true)); done.Add("CS2"); }
+        if (DotaCfgFile is { } dota)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(dota)!);
+            File.WriteAllText(dota, Cfg(cs2: false));
+            done.Add("Dota 2");
+        }
+        if (done.Count == 0) return "Neither CS2 nor Dota 2 was found in your Steam libraries.";
+        var msg = $"{string.Join(" and ", done)} {(done.Count == 1 ? "is" : "are")} set up. Restart the game if it's running; the Game Events effect reacts from the next match.";
+        if (done.Contains("Dota 2")) msg += " Dota 2 also needs -gamestateintegration in its Steam launch options.";
+        return msg;
+    }
+
+    public static bool GamesSetUp => Cs2CfgFile is { } a && File.Exists(a) || DotaCfgFile is { } b && File.Exists(b);
+
+    static string Cfg(bool cs2) => cs2 ? $$"""
             "GlowForge"
             {
                 "uri"       "http://127.0.0.1:{{Cs2Port}}"
@@ -204,9 +250,24 @@ public sealed class GameInput : IDisposable
                     "player_state" "1"
                 }
             }
-            """);
-        return "CS2 is set up. Restart CS2 if it's running; the Game effect reacts from the next match.";
-    }
+            """ : $$"""
+            "GlowForge"
+            {
+                "uri"       "http://127.0.0.1:{{Cs2Port}}"
+                "timeout"   "1.0"
+                "buffer"    "0.0"
+                "throttle"  "0.05"
+                "heartbeat" "10.0"
+                "auth"      { "token" "{{Token}}" }
+                "data"
+                {
+                    "provider" "1"
+                    "map"      "1"
+                    "player"   "1"
+                    "hero"     "1"
+                }
+            }
+            """;
 
     // ---------------- League of Legends ----------------
 

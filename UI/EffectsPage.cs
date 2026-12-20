@@ -497,7 +497,7 @@ static class EffectInfo
         ["ripple"] = "Rings spread from every key you press",
         ["keyglow"] = "Keys glow where you type",
         ["system"] = "Shows CPU or GPU load and temperature",
-        ["game"] = "Health and the bomb in CS2 or League",
+        ["game"] = "Health and events in CS2, Dota 2, League",
     };
     public static string About(string id) => about.TryGetValue(id, out var s) ? s : "";
 }

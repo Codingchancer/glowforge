@@ -23,7 +23,11 @@ static class Program
         if (!first) return;
 
         // Fan safety: whatever goes wrong, the fans go back to the BIOS curve.
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => Engine.FanService.Current?.EmergencyStop();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            Engine.FanService.Current?.EmergencyStop();
+            try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} (background thread)\n{e.ExceptionObject}\n\n"); } catch { }
+        };
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Engine.FanService.Current?.EmergencyStop();
         Application.ThreadException += (_, e) =>
         {

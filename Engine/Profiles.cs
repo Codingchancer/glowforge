@@ -82,6 +82,7 @@ public sealed class AppConfig
     public int Version;
     public float Brightness = 1;
     public bool StartMinimized;
+    public List<string> Wled = new();                     // WLED controllers, by IP address or host name
     public bool ApiEnabled;                               // local HTTP API (Settings), off by default
     public int ApiPort = LocalApi.DefaultPort;
     public string ApiToken = "";

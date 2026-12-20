@@ -105,6 +105,11 @@ sealed class CanvasView : Control
                 float minDim = Math.Min(r.Width, r.Height);
                 ledR = Math.Min(ledR, Math.Max(2f, minDim / 2.2f));
             }
+            // long strips (WLED, hundreds of LEDs): dots that would overlap get smaller and lose their edge,
+            // so the strip shows its colours instead of a band of outlines
+            float spacing = leds > 1 ? MathF.Max(MathF.Sqrt(r.Width * r.Height / leds), MathF.Max(r.Width, r.Height) / leds) : 99;
+            bool dense = spacing < ledR * 2.4f;
+            if (dense) ledR = MathF.Max(1.5f, spacing * 0.5f);
             Picked.TryGetValue(d.Dev, out var picks);
             using var b = new SolidBrush(Color.Black);
             using var ring = new Pen(Theme.Text, 1.6f);
@@ -114,7 +119,7 @@ sealed class CanvasView : Control
                 float x = area.X + p.X * scale, y = area.Y + p.Y * scale;
                 b.Color = d.Enabled ? d.Cols[i] : Color.FromArgb(40, 40, 48);
                 g.FillEllipse(b, x - ledR, y - ledR, ledR * 2, ledR * 2);
-                g.DrawEllipse(ledEdge, x - ledR, y - ledR, ledR * 2, ledR * 2);
+                if (!dense) g.DrawEllipse(ledEdge, x - ledR, y - ledR, ledR * 2, ledR * 2);
                 if (picks != null && picks.Contains(i)) g.DrawEllipse(ring, x - ledR - 2, y - ledR - 2, ledR * 2 + 4, ledR * 2 + 4);
             }
             if (sel)

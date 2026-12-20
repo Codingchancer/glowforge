@@ -765,8 +765,8 @@ sealed class GameFx : Effect
     {
         health = Ch("health", "Health", 0, "Bar from left", "Turns red when low", "Don't show");
         idle = C("idle", "No game running", Color.FromArgb(40, 50, 120));
-        team1 = C("team1", "Team colour: CT / blue side", Color.FromArgb(40, 110, 255));
-        team2 = C("team2", "Team colour: T / red side", Color.FromArgb(255, 120, 0));
+        team1 = C("team1", "Team colour: CT / blue side / Radiant", Color.FromArgb(40, 110, 255));
+        team2 = C("team2", "Team colour: T / red side / Dire", Color.FromArgb(255, 120, 0));
         flash = B("flash", "Flash white when blinded", true);
         bomb = B("bomb", "Bomb fuse (CS2)", true);
         kills = B("kills", "Flash on kills", true);
@@ -776,7 +776,7 @@ sealed class GameFx : Effect
         var g = k.Game;
         if (g.Game.Length == 0) { c.Fill(Rgba.From(idle.Value)); return; }
         long now = Environment.TickCount64;
-        bool side1 = g.Team is "CT" or "ORDER";
+        bool side1 = g.Team is "CT" or "ORDER" or "radiant";
         var baseCol = Rgba.From(side1 ? team1.Value : team2.Value);
         shownHp += (g.Health - shownHp) * MathF.Min(1, k.Dt * 6);
 
