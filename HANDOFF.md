@@ -2,7 +2,12 @@
 
 GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan control in one small .NET 10 WinForms app. It has its own USB, HID and I2C drivers, no OpenRGB, no account and no ads. The goal is to match every SignalRGB feature while being much lighter and faster; see `reports/SignalRGB deep dive for GlowForge.md`.
 
-This file is the complete state as of **20 Dec 2026**. Read all of it before you change anything.
+This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1. Read all of it before you change anything.
+
+**Where things stand right now:**
+- Phase 0 (fan guard, idle mode, frame pacing) and Phase 1 (UI shell) are done and committed. Next is **Phase 2, cooling** (section 8), plus the Phase 0 benchmark leftovers (section 7, item 2).
+- GlowForge is running the latest build **without admin**. It gets admin from the startup task at the next logon; until then fan control is off and the BIOS has the fans.
+- The GPU RGB chip still doesn't answer. **Next step:** the user shuts the PC down with the power off for ~10 s, then run `--probe --gpu-scan` (section 7, item 1).
 
 ---
 
@@ -31,6 +36,8 @@ This file is the complete state as of **20 Dec 2026**. Read all of it before you
 
 **Plugins to install first** (desktop app: Settings → Plugins; CLI: `/plugin`). Then start a **new** session so they load.
 
+On this PC both are installed (20 Dec 2026): frontend-design 1.1.1 locally from the `claude-plugins-official` marketplace (`claude plugin install frontend-design@claude-plugins-official`), and UI Design Review on the claude.ai account. UI Design Review isn't in that marketplace: add it from the claude.ai plugin directory (Claude can show an install card, the user clicks it). Its commands may be listed under the plugin's id, e.g. `3d633e8a-5eb0-4e7e-a7cc-826df3151b9c:review`.
+
 | Plugin | Used for |
 |---|---|
 | **frontend-design** (Anthropic) | Design plan and visual direction for any UI work |
@@ -48,6 +55,16 @@ The **deep-research** skill is built into Claude. It produced everything in `rep
 - Bash and PowerShell.
 - computer-use, to take screenshots of the non-admin window (`app_screenshot`) and drive it (`app_click` by `element_index`; the sidebar and player buttons are accessible buttons).
 - Subagents, for deep-research.
+- Separate sessions for big phases (Phase 1 ran in its own session in this folder, so a plugin installed mid-session could load).
+- **Admin steps without asking the user to do them:** run a script with `Start-Process powershell -Verb RunAs`. The user only approves one UAC prompt. The fan test (`tools/fantest.ps1`) was run this way.
+
+**Test scripts in `tools/`** (all work on a copy of `bin\Release\…` in a scratch folder, never on the real settings; close GlowForge first):
+
+| Script | What it measures |
+|---|---|
+| `measure.ps1 -SrcBin <bin> -Work <new folder> -Out <json>` | CPU, private/working memory, handles, and device packets per second (process I/O counters: keyboard = `WriteFile`, 12 per frame; IT5702 = `DeviceIoControl`) in 4 scenarios: tray/window × static colour/rainbow + ripple. 10 s warm-up, 30 s each. |
+| `fantest.ps1 -Dir <copy> -Log <file>` | Needs admin. Speeds up System Fan #1 to 85%, kills GlowForge 4 ways and checks that the fan chip's registers (`--probe --fans`) match the BIOS values again. |
+| `wake.ps1 -Dir <copy>` | Idle scene sends 0 packets; a key press (F24) wakes it within ~2 ms; it goes quiet again after the ripple. |
 
 **Admin windows can't be captured.** A non-admin tool can't screenshot or click an **elevated** GlowForge window (Windows UIPI). For your own screenshots, start a non-admin copy. For admin-only screens such as the fan cards, ask the user for a screenshot.
 
@@ -175,7 +192,7 @@ Redesigned and reviewed.
 - Labels are in sentence case, never ALL CAPS.
 
 **Layout:**
-- A left icon sidebar: Lighting, Cooling, and the Settings menu.
+- A left icon sidebar: Lighting, Effects, Devices, Cooling, and the Settings menu.
 - A profile bar.
 - A bottom player bar:
   - the profile name;
@@ -186,7 +203,7 @@ Redesigned and reviewed.
 
 **Accessibility:** the owner-drawn buttons work with the keyboard and with screen readers (`ClickableAccessible`).
 
-**How it was made:** built with frontend-design. `/ui-design-review:review` was then run and its top 4 findings were fixed.
+**How it was made:** built with frontend-design. `/ui-design-review:review` was then run and its top 4 findings were fixed. In Phase 1 every new page (Effects, Devices, layout editor) went through the same steps: frontend-design, screenshot, UI review, top findings fixed, then tried on the real devices.
 
 ---
 
@@ -238,13 +255,14 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 ## 7. Open problems and known gaps
 
 1. **The GPU RGB chip isn't answering.** After several force-kills, NVAPI returned -1 on every read and write. A full shutdown with the power off for ~10 s should reset it. Checked on 20 Dec 2026: still -1 on every port, but the PC hadn't been powered off since 19 Dec. Run `--probe --gpu-scan` and confirm before you touch `GigabyteGpu.cs`.
-2. **Still to do from Phase 0:** the A/B benchmark against SignalRGB, the 24–72 h memory run and in-game 1% lows.
-3. **There is no fan calibration** (each fan's real start and stall speed).
-4. **UI review leftovers: fixed in Phase 1 (20 Dec 2026).** Themed scroller (`ScrollPanel`) in Effect settings, short device names (`RgbDevice.DisplayName`) with the full name in a tooltip, themed `Picker`/`FlatBtn`/`Field`/`Check`/`RowList` instead of native controls, Delete in rose and set apart, a composited page switch (no flash), canvas labels that never overlap. Checked by hand: Tab order (sidebar, profile bar, devices, canvas, layers, player bar), the Settings and tray menus, and all four hotkeys.
-5. **Not built yet:** a Monitoring page, automation rules, game integrations, a REST API and an installer.
-6. **Phase 1 follow-ups:** snapping and Ctrl+Y redo on the canvas; zones are global (not per profile); a box pick can't remove single LEDs (Ctrl-drag only adds); Identify while lighting is paused only shows a status note; the canvas has no zoom for very dense keyboards.
-7. **Testing tip:** a click sent through accessibility (computer-use `app_click`) that throws never reaches `Application.ThreadException`, so it shows no crash dialog. If a page looks half-drawn after such a click, look for an exception in that page's `VisibleChanged`/`OnLayout`.
-6. **Engine upgrades from the research:**
+2. **The fan guard doesn't cover a hung GlowForge** (alive but not responding): the fans stay at their last software speed until it ends. A heartbeat to the guard would fix it, but must not fight a copy that recovers.
+3. **Still to do from Phase 0:** the A/B benchmark against SignalRGB, the 24–72 h memory run and in-game 1% lows.
+4. **There is no fan calibration** (each fan's real start and stall speed).
+5. **UI review leftovers: fixed in Phase 1 (20 Dec 2026).** Themed scroller (`ScrollPanel`) in Effect settings, short device names (`RgbDevice.DisplayName`) with the full name in a tooltip, themed `Picker`/`FlatBtn`/`Field`/`Check`/`RowList` instead of native controls, Delete in rose and set apart, a composited page switch (no flash), canvas labels that never overlap. Checked by hand: Tab order (sidebar, profile bar, devices, canvas, layers, player bar), the Settings and tray menus, and all four hotkeys.
+6. **Not built yet:** a Monitoring page, automation rules, game integrations, a REST API and an installer.
+7. **Phase 1 follow-ups:** snapping and Ctrl+Y redo on the canvas; zones are global (not per profile); a box pick can't remove single LEDs (Ctrl-drag only adds); Identify while lighting is paused only shows a status note; the canvas has no zoom for very dense keyboards.
+8. **Testing tip:** a click sent through accessibility (computer-use `app_click`) that throws never reaches `Application.ThreadException`, so it shows no crash dialog. If a page looks half-drawn after such a click, look for an exception in that page's `VisibleChanged`/`OnLayout`.
+9. **Engine upgrades from the research:**
    - Screen capture uses GDI `StretchBlt`. Move it to Windows.Graphics.Capture with GPU downscaling.
    - Key effects use `WH_KEYBOARD_LL`. Consider Raw Input.
 
@@ -252,7 +270,7 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 
 ## 8. Roadmap (from `reports/SignalRGB deep dive for GlowForge.md`)
 
-- **Phase 0, measure and harden** (the watchdog, change-only sending and frame pacing are done):
+- **Phase 0, measure and harden** (the watchdog, change-only sending and frame pacing are done, `734ccaf`):
   - An A/B benchmark against SignalRGB on this PC: idle CPU, RAM over 24–72 h, 1% lows in games, HID packets per second.
 - **Phase 1, UI shell:**
   - An Effects grid with live mini-previews. **Done 20 Dec 2026** (`UI/EffectsPage.cs`, sidebar "Effects"): 19 cards drawn as a 20×12 LED-dot mosaic, each with its own Effect instance and fake audio/key/screen/sensor input. Click plays the effect alone in the active profile (Undo bar for 10 s); overlays (`Effect.Overlay`: Reactive, Sweep, Audio Spectrum, Audio Pulse) are marked "On top" and are added as a layer instead. Category chips, search, favourites (`AppConfig.Favourites`; star on hover, F key, right-click menu). The 66 ms preview timer runs only while the page is visible and the window isn't minimized, steps only the cards in view, and stops animating with Windows animations turned off. CPU: Lighting page 0.82–0.84% before and after; Effects page 1.30% (15 previews in view).
@@ -260,7 +278,7 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
   - A layout editor that shows real LED dots, with box-select for zones and identify/pulse. **Done 20 Dec 2026** (`UI/CanvasView.cs`, `UI/LayoutEditor.cs`): drag across empty canvas (or Shift/Ctrl/Alt-drag) to pick LEDs; the bar under the canvas colours them (that makes a zone), saves/renames the zone, identifies them (they breathe white, the rest dims) or clears. Zones (`AppConfig.Zones`) sit on the left card with a colour dot, on/off and a right-click menu, and are applied after the effect in `Render`. Right-click a device: identify, pick all its LEDs, turn 90°, turn off, undo. Keys: arrows/WASD nudge (Shift ×5), Q/E turn, I, Esc, Ctrl+Z.
   - **Phase 1 idle CPU** (30 s, `Off` profile = static colour): window 0.020% (Phase 0: 0.042%), tray 0.016% (Phase 0: 0.029%). Effects previews and Devices strips stop when their page is hidden.
   - Per-device colour in 2 clicks. **Done** (Devices page).
-  - The review leftovers from section 7.
+  - The review leftovers from section 7. **Done** (`d9e8159`).
 - **Phase 2, cooling:**
   - FanControl-style curves: mix (max/min/avg), trigger, flat, sync, step up/down, start/stop %, hysteresis.
   - Calibration.
@@ -294,9 +312,13 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 
 ## 9. Starter prompts for the new account
 
-Phase 1:
+Phase 2 (next):
 
-> Read HANDOFF.md and `reports/SignalRGB deep dive for GlowForge.md`. Do Phase 1 one page at a time, starting with the review leftovers in section 7. Use the frontend-design skill, and run /ui-design-review:review on the result.
+> Read HANDOFF.md and `reports/SignalRGB deep dive for GlowForge.md`. Do Phase 2: FanControl-style curves, fan calibration and a Monitoring page. Use deep-research first on how FanControl calibrates fans and mixes curves, frontend-design for the UI, and /ui-design-review:review on each page. Keep the fan safety layer and fan guard working; rerun `tools/fantest.ps1` (one UAC prompt) after changing `Engine/Fans.cs`. Close GlowForge with --exit yourself, build it, run it, and show me screenshots.
+
+Phase 0 leftovers:
+
+> Read HANDOFF.md. Do the A/B benchmark against SignalRGB from section 8: idle CPU, RAM over 24 h, HID packets per second, using `tools/measure.ps1`. SignalRGB must not run at the same time as GlowForge. Save the numbers in `reports/`.
 
 UI work (any phase):
 
