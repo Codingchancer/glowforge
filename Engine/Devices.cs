@@ -14,6 +14,7 @@ public sealed class DeviceLayout
     public bool Enabled = true;
     public float Brightness = 1;
     public string Shape = "Auto";
+    public string Label = "";       // the user's own name for the device
 }
 
 public sealed class RgbDevice
@@ -27,6 +28,8 @@ public sealed class RgbDevice
 
     public int Index, Type;
     public string Name = "", Vendor = "", Description = "", Serial = "", Location = "";
+    public string ShortName;            // what the device is called in lists; Name stays the full product name
+    public string Port;                 // where it is plugged in, e.g. "D_LED1 header"
     public bool IsDemo;
     public readonly List<Zone> Zones = new();
     public readonly List<string> LedNames = new();
@@ -49,6 +52,9 @@ public sealed class RgbDevice
     PointF[] cachedLocal;
 
     public int LedCount => LedNames.Count;
+    public string DisplayName => !string.IsNullOrWhiteSpace(Layout?.Label) ? Layout.Label : ShortName ?? Name;
+    // "48 LEDs · D_LED1 header"
+    public string Summary => $"{LedCount} LED{(LedCount == 1 ? "" : "s")}{(Port != null ? " · " + Port : IsDemo ? " · demo" : "")}";
     public string Key => Name + "|" + Location;
     public string TypeName => Type >= 0 && Type < TypeNames.Length ? TypeNames[Type] : "Device";
     public bool IsKeyboard => Type == 5 || Type == 18;

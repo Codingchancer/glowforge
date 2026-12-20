@@ -236,14 +236,7 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 1. **The GPU RGB chip isn't answering.** After several force-kills, NVAPI returned -1 on every read and write. A full shutdown with the power off for ~10 s should reset it. Checked on 20 Dec 2026: still -1 on every port, but the PC hadn't been powered off since 19 Dec. Run `--probe --gpu-scan` and confirm before you touch `GigabyteGpu.cs`.
 2. **Still to do from Phase 0:** the A/B benchmark against SignalRGB, the 24–72 h memory run and in-game 1% lows.
 3. **There is no fan calibration** (each fan's real start and stall speed).
-4. **Leftovers from the UI review:**
-   - The Effect settings card clips its last slider and uses the light Windows scrollbar.
-   - Device names are cut off, with no tooltip.
-   - The profile toolbar still has a native combo box and square buttons, and Delete looks the same as Rename.
-   - The screen flashes when switching pages.
-   - Canvas labels are crowded.
-
-   Not checked after the redesign: keyboard focus order, the Settings menu, the tray and the hotkeys.
+4. **UI review leftovers: fixed in Phase 1 (20 Dec 2026).** Themed scroller (`ScrollPanel`) in Effect settings, short device names (`RgbDevice.DisplayName`) with the full name in a tooltip, themed `Picker`/`FlatBtn`/`Field`/`Check`/`RowList` instead of native controls, Delete in rose and set apart, a composited page switch (no flash), canvas labels that never overlap. Checked by hand: Tab order (sidebar, profile bar, devices, canvas, layers, player bar), the Settings and tray menus, and all four hotkeys.
 5. **Not built yet:** an Effects card-grid page, a Devices page, an LED-level layout editor, a Monitoring page, automation rules, game integrations, a REST API and an installer.
 6. **Engine upgrades from the research:**
    - Screen capture uses GDI `StretchBlt`. Move it to Windows.Graphics.Capture with GPU downscaling.

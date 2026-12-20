@@ -1,3 +1,4 @@
+#pragma warning disable WFO1000
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using GlowForge.Engine;
@@ -10,6 +11,7 @@ sealed class CanvasView : Control
     readonly LightEngine eng;
     readonly Bitmap bmp = new(LightEngine.CW, LightEngine.CH, PixelFormat.Format32bppRgb);
     public RgbDevice Selected;
+    RgbDevice hovered;
     public event Action SelectionChanged, LayoutChanged;
 
     RectangleF area;
@@ -63,21 +65,15 @@ sealed class CanvasView : Control
         using var outline = new Pen(Color.FromArgb(110, 255, 255, 255), 1f) { DashStyle = DashStyle.Dash };
         using var selPen = new Pen(Theme.Accent, 2f);
         using var ledEdge = new Pen(Color.FromArgb(120, 0, 0, 0), 1f);
-        using var labelBrush = new SolidBrush(Color.FromArgb(220, 230, 230, 238));
-        using var offBrush = new SolidBrush(Color.FromArgb(90, 120, 120, 130));
-        using var font = new Font("Segoe UI", 8f);
 
         List<Shot> shots;
         lock (eng.Sync)
-            shots = eng.Devices.Select(d => new Shot(d, d.Name, d.Layout.Enabled, ToScreen(d.Layout), (PointF[])d.CanvasPos.Clone(), (Color[])d.Shown.Clone())).ToList();
+            shots = eng.Devices.Select(d => new Shot(d, d.DisplayName, d.Layout.Enabled, ToScreen(d.Layout), (PointF[])d.CanvasPos.Clone(), (Color[])d.Shown.Clone())).ToList();
         foreach (var d in shots)
         {
             var r = d.Rect;
             bool sel = d.Dev == Selected;
             g.DrawRectangle(sel ? selPen : outline, r.X, r.Y, r.Width, r.Height);
-            using (var fmt = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(d.Name + (d.Enabled ? "" : " (off)"), font, d.Enabled ? labelBrush : offBrush,
-                    new RectangleF(r.X, r.Y - 15, Math.Max(r.Width, 40), 15), fmt);
 
             float ledR = Math.Clamp(scale * 1.3f, 2.5f, 9f);
             int leds = Math.Min(d.Pos.Length, d.Cols.Length);
@@ -99,6 +95,53 @@ sealed class CanvasView : Control
                 using var hb = new SolidBrush(Theme.Accent);
                 g.FillRectangle(hb, r.Right - 5, r.Bottom - 5, 10, 10);
             }
+        }
+        DrawLabels(g, shots);
+    }
+
+    // Each name goes above its device, else below, else inside, wherever it covers no other device or name.
+    // A name with no free spot shows only while its device is pointed at or selected.
+    void DrawLabels(Graphics g, List<Shot> shots)
+    {
+        var placed = new List<RectangleF>();
+        var boxes = shots.Select(s => s.Rect).ToList();
+        var bounds = RectangleF.Inflate(new RectangleF(0, 0, Width, Height), -2, -2);
+        foreach (var d in shots.OrderByDescending(s => s.Dev == Selected).ThenByDescending(s => s.Dev == hovered))
+        {
+            bool must = d.Dev == Selected || d.Dev == hovered;
+            string text = d.Name + (d.Enabled ? "" : " (off)");
+            var size = TextRenderer.MeasureText(text, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
+            float w = Math.Min(size.Width + 12, 260), h = size.Height + 4;
+            var r = d.Rect;
+            float midY = r.Y + (r.Height - h) / 2;
+            var spots = new[]
+            {
+                new RectangleF(r.X, r.Y - h - 3, w, h),
+                new RectangleF(r.X, r.Bottom + 3, w, h),
+                new RectangleF(r.Right + 5, midY, w, h),
+                new RectangleF(r.X - w - 5, midY, w, h),
+                new RectangleF(r.X + 3, r.Y + 3, Math.Min(w, r.Width - 6), h),
+            };
+            RectangleF? spot = null;
+            foreach (var c in spots)
+            {
+                bool inside = c == spots[4];
+                if (inside && (r.Height < h * 2.5f || c.Width < w)) continue;
+                if (!bounds.Contains(c)) continue;
+                if (placed.Any(p => p.IntersectsWith(c))) continue;
+                if (boxes.Where(b => b != r).Any(b => b.IntersectsWith(c))) continue;
+                spot = c;
+                break;
+            }
+            if (spot == null && must) spot = RectangleF.Intersect(spots[0], bounds).Height > 0 ? spots[0] : spots[1];
+            if (spot is not RectangleF s) continue;
+            placed.Add(s);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var path = Theme.Round(s, 4);
+            using var bg = new SolidBrush(Color.FromArgb(d.Dev == Selected ? 235 : 200, d.Dev == Selected ? Theme.Accent : Theme.Side));
+            g.FillPath(bg, path);
+            TextRenderer.DrawText(g, text, Theme.Small, Rectangle.Round(new RectangleF(s.X + 6, s.Y, s.Width - 8, s.Height)), d.Enabled ? Theme.Text : Theme.Dim,
+                Theme.Mid | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         }
     }
 
@@ -130,7 +173,15 @@ sealed class CanvasView : Control
         var p = ToCanvas(e.Location);
         if (drag == DragMode.None)
         {
-            Cursor = Cursors.Default;
+            RgbDevice over = null;
+            lock (eng.Sync)
+                for (int i = eng.Devices.Count - 1; i >= 0 && over == null; i--)
+                {
+                    var l = eng.Devices[i].Layout;
+                    if (p.X >= l.X && p.X <= l.X + l.W && p.Y >= l.Y && p.Y <= l.Y + l.H) over = eng.Devices[i];
+                }
+            if (over != hovered) { hovered = over; Invalidate(); }
+            Cursor = over != null ? Cursors.SizeAll : Cursors.Default;
             if (Selected != null)
             {
                 var r = ToScreen(Selected.Layout);
@@ -156,6 +207,8 @@ sealed class CanvasView : Control
         eng.Touch();
         Invalidate();
     }
+
+    protected override void OnMouseLeave(EventArgs e) { if (hovered != null) { hovered = null; Invalidate(); } base.OnMouseLeave(e); }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {

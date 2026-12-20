@@ -66,7 +66,7 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
         Cmd(0x32, 0x03);                                 // built-in effect off on D_LED1 + D_LED2
         Sleep(50);
 
-        var onboard = new RgbDevice { Type = 0, Name = product + " (board LEDs)", Vendor = "Gigabyte", Location = "fusion2:onboard", Driver = this, Tag = new Part { Kind = 0 } };
+        var onboard = new RgbDevice { Type = 0, Name = product + " (board LEDs)", ShortName = "Motherboard", Port = "on the board", Vendor = "Gigabyte", Location = "fusion2:onboard", Driver = this, Tag = new Part { Kind = 0 } };
         onboard.Zones.Add(new Zone { Name = "Board", Count = 1 });
         onboard.LedNames.Add("Board LEDs");
         onboard.Finish();
@@ -75,7 +75,7 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
         for (int s = 0; s < 2; s++)
         {
             if (counts[s] <= 0) continue;
-            var d = new RgbDevice { Type = 4, Name = $"{product} D_LED{s + 1}", Vendor = "Gigabyte", Location = $"fusion2:dled{s + 1}", Driver = this, Tag = new Part { Kind = 1, Header = (byte)(0x58 + s), Strip = s } };
+            var d = new RgbDevice { Type = 4, Name = $"{product} D_LED{s + 1}", ShortName = $"ARGB header {s + 1}", Port = $"D_LED{s + 1} header", Vendor = "Gigabyte", Location = $"fusion2:dled{s + 1}", Driver = this, Tag = new Part { Kind = 1, Header = (byte)(0x58 + s), Strip = s } };
             d.Zones.Add(new Zone { Name = $"D_LED{s + 1}", Count = counts[s] });
             for (int i = 0; i < counts[s]; i++) d.LedNames.Add($"LED {i + 1}");
             d.Finish();

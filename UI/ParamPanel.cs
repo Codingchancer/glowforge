@@ -1,103 +1,135 @@
+#pragma warning disable WFO1000
 using GlowForge.Engine;
 
 namespace GlowForge.UI;
 
-// Builds editors for an effect's parameters.
-sealed class ParamPanel : FlowLayoutPanel
+// Editors for an effect's settings, in a themed scroller so the last one is never cut off.
+sealed class ParamPanel : Panel
 {
     readonly object sync;
+    readonly Stack stack = new() { Padding = new Padding(0, 2, 2, 8) };
+    readonly ScrollPanel scroll;
     public event Action Changed;
 
     public ParamPanel(object sync)
     {
         this.sync = sync;
-        FlowDirection = FlowDirection.TopDown;
-        WrapContents = false;
-        AutoScroll = true;
         BackColor = Theme.Panel;
-        Padding = new Padding(0, 4, 0, 4);
+        scroll = new ScrollPanel(stack) { Dock = DockStyle.Fill };
+        Controls.Add(scroll);
     }
-
-    int EditorWidth => Math.Max(120, ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 8);
 
     public void ShowEffect(Effect fx)
     {
-        SuspendLayout();
-        foreach (Control c in Controls.Cast<Control>().ToList()) c.Dispose();
-        Controls.Clear();
-        if (fx != null)
-            foreach (var p in fx.Params) AddEditor(p);
-        Theme.Apply(this);
-        ResumeLayout();
+        stack.SuspendLayout();
+        foreach (Control c in stack.Controls.Cast<Control>().ToList()) c.Dispose();
+        if (fx == null || fx.Params.Count == 0)
+            stack.Controls.Add(new Label { Text = fx == null ? "Pick a layer to change its settings." : "This effect has no settings.", Height = 30, ForeColor = Theme.Dim });
+        else
+            foreach (var p in fx.Params) stack.Controls.Add(Editor(p));
+        stack.ResumeLayout();
+        scroll.Offset = 0;
     }
 
-    void AddEditor(Param p)
+    static Padding Gap => new(0, 6, 0, 2);
+
+    Control Editor(Param p)
     {
-        int w = EditorWidth;
         switch (p)
         {
             case FloatParam f:
             {
-                var label = new Label { AutoSize = false, Width = w, Height = 18, Margin = new Padding(3, 6, 3, 0) };
-                void SetText() => label.Text = $"{f.Label}: {f.Value:0.##}";
-                SetText();
-                var tb = new Slider
+                var s = new Slider { Minimum = 0, Maximum = 1000, Margin = Gap, Format = _ => f.Value.ToString(f.Max - f.Min >= 20 ? "0" : "0.##") };
+                s.Value = (int)Math.Round((f.Value - f.Min) / (f.Max - f.Min) * 1000);
+                s.Caption = f.Label;
+                s.ValueChanged += (_, _) =>
                 {
-                    Minimum = 0, Maximum = 1000, TickStyle = TickStyle.None, AutoSize = false, Width = w, Height = 26,
-                    Value = (int)Math.Round((f.Value - f.Min) / (f.Max - f.Min) * 1000),
-                };
-                tb.ValueChanged += (_, _) =>
-                {
-                    lock (sync) f.Value = f.Min + (f.Max - f.Min) * tb.Value / 1000f;
-                    SetText();
+                    lock (sync) f.Value = f.Min + (f.Max - f.Min) * s.Value / 1000f;
                     Changed?.Invoke();
                 };
-                Controls.Add(label); Controls.Add(tb);
-                break;
+                return s;
             }
             case ColorParam cp:
             {
-                Controls.Add(new Label { Text = cp.Label, AutoSize = false, Width = w, Height = 18, Margin = new Padding(3, 6, 3, 0) });
-                var btn = new Button { Width = w, Height = 26, Text = cp.Save() };
-                Theme.Apply(btn);
-                void Paint() { btn.BackColor = cp.Value; btn.ForeColor = cp.Value.GetBrightness() > 0.55f ? Color.Black : Color.White; btn.Text = cp.Save(); }
-                btn.HandleCreated += (_, _) => Paint();
-                btn.Click += (_, _) =>
+                var b = new ColorChip(cp.Label, cp.Value) { Margin = Gap };
+                b.Click += (_, _) =>
                 {
                     using var dlg = new ColorDialog { Color = cp.Value, FullOpen = true };
                     if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
                     lock (sync) cp.Value = dlg.Color;
-                    Paint();
+                    b.Value = dlg.Color;
                     Changed?.Invoke();
                 };
-                Controls.Add(btn);
-                Paint();
-                break;
+                return b;
             }
             case BoolParam bp:
             {
-                var cb = new CheckBox { Text = bp.Label, Checked = bp.Value, AutoSize = false, Width = w, Height = 24, Margin = new Padding(3, 6, 3, 0) };
+                var cb = new Check(bp.Label) { Checked = bp.Value, Margin = Gap };
                 cb.CheckedChanged += (_, _) => { lock (sync) bp.Value = cb.Checked; Changed?.Invoke(); };
-                Controls.Add(cb);
-                break;
+                return cb;
             }
             case ChoiceParam ch:
             {
-                Controls.Add(new Label { Text = ch.Label, AutoSize = false, Width = w, Height = 18, Margin = new Padding(3, 6, 3, 0) });
-                var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = w };
+                var row = new TableLayoutPanel { Height = 30, ColumnCount = 2, Margin = Gap, BackColor = Theme.Panel };
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+                var combo = new Picker(ch.Label) { Dock = DockStyle.Fill, Margin = new Padding(0, 1, 0, 1) };
                 combo.Items.AddRange(ch.Options);
                 combo.SelectedIndex = ch.Index;
                 combo.SelectedIndexChanged += (_, _) => { lock (sync) ch.Index = combo.SelectedIndex; Changed?.Invoke(); };
-                Controls.Add(combo);
-                break;
+                row.Controls.Add(new Label { Text = ch.Label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Text, Margin = new Padding(0), AutoEllipsis = true }, 0, 0);
+                row.Controls.Add(combo, 1, 0);
+                return row;
             }
         }
+        return new Label();
+    }
+}
+
+// "Color        [■ #FF00AA]": one row, the chip opens the colour picker.
+sealed class ColorChip : Pressable
+{
+    Color value;
+    public Color Value { get => value; set { this.value = value; Invalidate(); if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1); } }
+    string Hex => $"#{value.R:X2}{value.G:X2}{value.B:X2}";
+
+    public ColorChip(string label, Color c)
+    {
+        Text = label;
+        value = c;
+        Height = 30;
+        AccessibleName = label;
+        AccessibleDescription = "Opens the colour picker";
     }
 
-    protected override void OnResize(EventArgs e)
+    protected override AccessibleObject CreateAccessibilityInstance() => new ChipAccessible(this);
+    sealed class ChipAccessible : ControlAccessibleObject
     {
-        base.OnResize(e);
-        int w = EditorWidth;
-        foreach (Control c in Controls) c.Width = w;
+        readonly ColorChip owner;
+        public ChipAccessible(ColorChip c) : base(c) { owner = c; }
+        public override string Value { get => owner.Hex; set { } }
+        public override string DefaultAction => "Press";
+        public override void DoDefaultAction() => owner.Press();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Behind);
+        int chipW = Math.Min(136, Width * 58 / 100);
+        var chip = new RectangleF(Width - chipW + 0.5f, 1.5f, chipW - 1.5f, Height - 3);
+        TextRenderer.DrawText(g, Text, Theme.Body, new Rectangle(0, 0, Width - chipW - 6, Height), Theme.Text, Theme.Mid | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var path = Theme.Round(chip, 6);
+        using var bg = new SolidBrush(Hover ? Theme.Hover : Theme.Input);
+        g.FillPath(bg, path);
+        using var edge = new Pen(ShowRing ? Theme.Text : Theme.Edge, ShowRing ? 1.6f : 1);
+        g.DrawPath(edge, path);
+        using var sw = Theme.Round(new RectangleF(chip.X + 5, chip.Y + 5, 26, chip.Height - 10), 4);
+        using var sb = new SolidBrush(value);
+        g.FillPath(sb, sw);
+        using var se = new Pen(Color.FromArgb(70, 255, 255, 255));
+        g.DrawPath(se, sw);
+        TextRenderer.DrawText(g, Hex, Theme.Body, new Rectangle((int)chip.X + 38, 0, chipW - 40, Height), Theme.Text, Theme.Mid | TextFormatFlags.NoPadding);
     }
 }

@@ -1,3 +1,4 @@
+#pragma warning disable WFO1000
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using GlowForge.Engine;
@@ -98,18 +99,20 @@ sealed class CoolingPanel : Panel
     {
         public readonly FanHeader Header;
         readonly CoolingPanel owner;
-        readonly TextBox label = new() { Width = 180 };
+        readonly Field labelField = new(name: "Fan name") { Width = 180 };
+        TextBox label => labelField.Box;
         readonly Label hwName = new() { AutoSize = true, Tag = "dim", Margin = new Padding(6, 6, 0, 0) };
         readonly Label readout = new() { AutoSize = false, Width = 300, Height = 30, Font = Theme.Title };
         readonly Label note = new() { AutoSize = false, Width = 300, Height = 18, Tag = "dim" };
-        readonly ComboBox mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+        readonly Picker mode = new("Mode") { Width = 160 };
         readonly Label fixedLabel = new() { AutoSize = false, Width = 300, Height = 18 };
         readonly Slider fixedBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 300, Height = 26 };
-        readonly ComboBox sensor = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
-        readonly TextBox points = new() { Width = 300 };
+        readonly Picker sensor = new("Temperature from") { Width = 298 };
+        readonly Field pointsField = new(name: "Curve points") { Width = 298 };
+        TextBox points => pointsField.Box;
         readonly CurveGraph graph = new() { Width = 300, Height = 110 };
         readonly NumericUpDown min = new() { Minimum = (decimal)FanService.HardMin, Maximum = 100, Width = 60 };
-        readonly Button spin = new() { Text = "Spin test (3 s at 100%)", Width = 170, Height = 27 };
+        readonly FlatBtn spin = new("Spin test (3 s at 100%)", glyph: "\uE9CA") { Margin = new Padding(0, 8, 0, 0) };
         readonly FlowLayoutPanel fixedRow, curveRow;
         List<string> sensorKeys = new();
         bool loading;
@@ -132,7 +135,7 @@ sealed class CoolingPanel : Panel
             var nameRow = Row();
             label.PlaceholderText = header.Name;
             hwName.Text = header.Name;
-            nameRow.Controls.Add(label);
+            nameRow.Controls.Add(labelField);
             nameRow.Controls.Add(hwName);
             col.Controls.Add(nameRow);
             col.Controls.Add(readout);
@@ -153,7 +156,7 @@ sealed class CoolingPanel : Panel
             curveRow.Controls.Add(new Label { Text = "Temperature from", AutoSize = true, Margin = new Padding(0, 6, 0, 2) });
             curveRow.Controls.Add(sensor);
             curveRow.Controls.Add(new Label { Text = "Points (°C:% , …)", AutoSize = true, Margin = new Padding(0, 6, 0, 2) });
-            curveRow.Controls.Add(points);
+            curveRow.Controls.Add(pointsField);
             curveRow.Controls.Add(graph);
             col.Controls.Add(curveRow);
 

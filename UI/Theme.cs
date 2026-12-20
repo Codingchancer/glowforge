@@ -19,12 +19,69 @@ static class Theme
     public static readonly Color AccentHi = Color.FromArgb(0x7D, 0x8C, 0xE0);
     public static readonly Color Pink = Color.FromArgb(227, 131, 192);
     public static readonly Color Blue = Color.FromArgb(124, 186, 229);
+    public static readonly Color AccentPress = Color.FromArgb(0x66, 0x75, 0xCC);
+    public static readonly Color Edge = Color.FromArgb(0x45, 0x55, 0x8C);    // outlines of things you can use
+    public static readonly Color Off = Color.FromArgb(0x6E, 0x7A, 0xA6);     // disabled text
+    public static readonly Color Rose = Color.FromArgb(0xF0, 0x9A, 0xAA);    // only for deleting
+    public static readonly Color RoseFill = Color.FromArgb(0x8E, 0x34, 0x4A);
     static readonly string UiFont = Installed("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
     public static readonly Font Head = new(UiFont, 9f, FontStyle.Bold);
     public static readonly Font Body = new(UiFont, 9f);
     public static readonly Font Title = new(UiFont, 14f, FontStyle.Bold);
     public static readonly Font Big = new(UiFont, 11f, FontStyle.Bold);
     public static readonly string IconFont = Installed("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+
+    public static readonly Font Small = new(UiFont, 8.25f);
+    public static readonly Font IconSmall = new(IconFont, 9f);
+    public static readonly Font IconTiny = new(IconFont, 7f);
+    public const TextFormatFlags Mid = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+    public static readonly ToolTip Tips = MakeTips();
+
+    static ToolTip MakeTips()
+    {
+        var t = new ToolTip { OwnerDraw = true, InitialDelay = 450, AutoPopDelay = 15000, BackColor = Input, ForeColor = Text };
+        const TextFormatFlags f = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+        t.Popup += (_, e) =>
+        {
+            var s = TextRenderer.MeasureText(t.GetToolTip(e.AssociatedControl), Body, new Size(380, 0), f);
+            e.ToolTipSize = new Size(s.Width + 18, s.Height + 12);
+        };
+        t.Draw += (_, e) =>
+        {
+            e.Graphics.Clear(Input);
+            using var p = new Pen(Edge);
+            e.Graphics.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            TextRenderer.DrawText(e.Graphics, e.ToolTipText, Body, new Rectangle(9, 6, e.Bounds.Width - 14, e.Bounds.Height - 8), Text, f);
+        };
+        return t;
+    }
+
+    public static ContextMenuStrip Menu() => new() { Renderer = new MenuRenderer(), ForeColor = Text, BackColor = Panel, Font = Body, ShowImageMargin = true };
+
+    sealed class MenuRenderer : ToolStripProfessionalRenderer
+    {
+        public MenuRenderer() : base(new MenuColors()) { RoundedEdges = false; }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.TextColor = e.Item.Enabled ? Text : Dim; base.OnRenderItemText(e); }
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e) { e.ArrowColor = Dim; base.OnRenderArrow(e); }
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) =>
+            TextRenderer.DrawText(e.Graphics, "\uE73E", IconSmall, e.ImageRectangle, AccentHi, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    }
+
+    sealed class MenuColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Panel;
+        public override Color ImageMarginGradientBegin => Panel;
+        public override Color ImageMarginGradientMiddle => Panel;
+        public override Color ImageMarginGradientEnd => Panel;
+        public override Color MenuItemSelected => Hover;
+        public override Color MenuItemBorder => Hover;
+        public override Color MenuBorder => Edge;
+        public override Color SeparatorDark => Line;
+        public override Color SeparatorLight => Panel;
+        public override Color CheckBackground => Panel;
+        public override Color CheckSelectedBackground => Hover;
+        public override Color CheckPressedBackground => Hover;
+    }
 
     static bool Installed(string name)
     {
@@ -37,22 +94,10 @@ static class Theme
         foreach (Control c in root.Controls) Apply(c);
         switch (root)
         {
-            case Button b:
-                b.FlatStyle = FlatStyle.Flat;
-                b.FlatAppearance.BorderColor = Line;
-                b.FlatAppearance.MouseOverBackColor = Hover;
-                b.FlatAppearance.MouseDownBackColor = Accent;
-                if (b.Tag as string != "keep") { b.BackColor = Input; b.ForeColor = Text; }
-                b.Cursor = Cursors.Hand;
+            case NumericUpDown nu:
+                nu.BackColor = Input; nu.ForeColor = Text; nu.BorderStyle = BorderStyle.FixedSingle;
                 break;
-            case TextBox or ListBox or ComboBox or NumericUpDown:
-                root.BackColor = Input; root.ForeColor = Text;
-                if (root is ComboBox cb) cb.FlatStyle = FlatStyle.Flat;
-                if (root is TextBox tb) tb.BorderStyle = BorderStyle.FixedSingle;
-                if (root is ListBox lb) lb.BorderStyle = BorderStyle.None;
-                if (root is NumericUpDown nu) nu.BorderStyle = BorderStyle.FixedSingle;
-                break;
-            case CheckBox or Label:
+            case Label:
                 root.ForeColor = root.Tag as string == "dim" ? Dim : root.Tag as string == "accent" ? AccentHi : Text;
                 break;
         }
@@ -114,35 +159,4 @@ static class Theme
     }
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-}
-
-sealed class InputBox : Form
-{
-    readonly TextBox box;
-    public string Value => box.Text.Trim();
-
-    InputBox(string title, string text)
-    {
-        Text = title;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        StartPosition = FormStartPosition.CenterParent;
-        MinimizeBox = MaximizeBox = false;
-        ClientSize = new Size(320, 90);
-        BackColor = Theme.Panel;
-        Font = Theme.Body;
-        box = new TextBox { Text = text, Left = 12, Top = 14, Width = 296 };
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Left = 152, Top = 50, Width = 74, Height = 28 };
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Left = 234, Top = 50, Width = 74, Height = 28 };
-        Controls.AddRange(new Control[] { box, ok, cancel });
-        AcceptButton = ok; CancelButton = cancel;
-        Theme.Apply(this);
-    }
-
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitle(Handle); }
-
-    public static string Ask(IWin32Window owner, string title, string text)
-    {
-        using var f = new InputBox(title, text);
-        return f.ShowDialog(owner) == DialogResult.OK && f.Value.Length > 0 ? f.Value : null;
-    }
 }

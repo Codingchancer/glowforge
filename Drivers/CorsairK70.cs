@@ -53,7 +53,7 @@ public sealed class CorsairK70Driver : IRgbDriver
         Out(0x07, 0x05, 0x08, 0x00, 0x01);
         SendKeyMap(iso);
 
-        var d = new RgbDevice { Type = 5, Name = string.IsNullOrWhiteSpace(dev.Product) ? "Corsair K70 RGB MK.2" : dev.Product.Trim(), Vendor = "Corsair", Location = "corsair:k70", Driver = this };
+        var d = new RgbDevice { Type = 5, Name = string.IsNullOrWhiteSpace(dev.Product) ? "Corsair K70 RGB MK.2" : dev.Product.Trim(), Vendor = "Corsair", ShortName = "Corsair K70 RGB MK.2", Port = "USB", Location = "corsair:k70", Driver = this };
         d.Zones.Add(new Zone { Name = "Keyboard", Count = Keys.Length });
         var pos = new PointF[Keys.Length];
         for (int i = 0; i < Keys.Length; i++)

@@ -1,3 +1,4 @@
+#pragma warning disable WFO1000
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using GlowForge.Engine;
@@ -10,10 +11,11 @@ sealed class MainForm : Form
     readonly LightEngine eng;
     readonly AppConfig cfg;
     readonly CanvasView view;
-    readonly ComboBox profileBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190 };
+    readonly Picker profileBox = new("Profile") { Width = 200 };
     readonly Slider brightBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 150, Height = 26 };
     readonly CheckBox pauseBox = new() { Text = "Pause lighting" };   // state only; the player bar's play button drives it
-    readonly TextBox appsBox = new() { Width = 260, PlaceholderText = "e.g. cs2, valorant, spotify" };
+    readonly Field appsField = new("e.g. cs2, valorant, spotify", "Apps that switch to this profile");
+    TextBox appsBox => appsField.Box;
     // One line under the profile name; per-device rates are in its tooltip so the line never wraps.
     readonly Label status = new() { Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.TopLeft, Tag = "dim", AutoEllipsis = true };
     readonly ToolTip statusTip = new();
@@ -23,16 +25,21 @@ sealed class MainForm : Form
     IconButton playBtn;
     LedStrip ledStrip;
     Control lightingPage;
-    NavButton navLighting, navCooling;
-    readonly ThemedCheckedList deviceList = new() { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
-    readonly Label devName = new() { AutoSize = false, Height = 36, Dock = DockStyle.Fill, Tag = "dim" };
-    readonly ComboBox shapeBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+    enum Page { Lighting, Cooling }
+    Page page;
+    readonly Dictionary<Page, (Control view, NavButton nav)> pages = new();
+    readonly RowList deviceList = new(44, "Devices") { Empty = "No devices yet." };
+    readonly Label devName = new() { AutoSize = false, Height = 40, Dock = DockStyle.Fill, Tag = "dim", UseMnemonic = false };
+    readonly Picker shapeBox = new("Shape") { Width = 110 };
     readonly Slider devBright = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
     FlowLayoutPanel shapeRow;
+    ScrollPanel layerScroll;
+    readonly RowStyle layerRow = new(SizeType.Absolute, 2 * 32 + 6);
+    FlatBtn removeBtn, upBtn, downBtn;
     Label devBrightLabel;
-    readonly ThemedCheckedList layerList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    readonly RowList layerList = new(32, "Layers") { Empty = "No layers. Add an effect to light things up." };
     readonly Slider opacityBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
-    readonly ComboBox blendBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+    readonly Picker blendBox = new("Blend") { Width = 150 };
     readonly ParamPanel paramPanel;
     readonly FanService fans;
     readonly CoolingPanel cooling;
@@ -75,10 +82,16 @@ sealed class MainForm : Form
         // docking: the last added is laid out first, so the player bar spans the full width
         Controls.Add(cooling);
         Controls.Add(lightingPage);
-        Controls.Add(BuildSidebar());
-        Controls.Add(BuildPlayer());
+        var sidebar = BuildSidebar();
+        var player = BuildPlayer();
+        Controls.Add(sidebar);
+        Controls.Add(player);
+        // Tab goes the way the eye reads: sidebar, the page, then the player bar
+        sidebar.TabIndex = 0;
+        lightingPage.TabIndex = cooling.TabIndex = 1;
+        player.TabIndex = 2;
         Theme.Apply(this);
-        ShowPage(false);
+        ShowPage(Page.Lighting);
 
         tray = new NotifyIcon { Icon = Icon, Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
         tray.DoubleClick += (_, _) => ShowWindow();
@@ -125,17 +138,13 @@ sealed class MainForm : Form
 
     Control BuildTop()
     {
-        var bar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill, BackColor = Theme.Panel, Padding = new Padding(8, 8, 8, 4), WrapContents = false,
-        };
-        Label L(string t) => new() { Text = t, AutoSize = true, Margin = new Padding(10, 7, 3, 3) };
-        Button Btn(string t, Action a, int w = 70)
-        {
-            var b = new Button { Text = t, Width = w, Height = 27, Margin = new Padding(3, 2, 3, 2) };
-            b.Click += (_, _) => a();
-            return b;
-        }
+        // Profile picker and its actions on the left, Delete set apart, the auto-switch field takes the rest.
+        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Panel, ColumnCount = 9, RowCount = 1, Padding = new Padding(10, 9, 12, 9) };
+        foreach (var w in new[] { -1, -1, -1, -1, -1, -1, -1, -1, 100 })
+            bar.ColumnStyles.Add(w < 0 ? new ColumnStyle(SizeType.AutoSize) : new ColumnStyle(SizeType.Percent, 100));
+        Label L(string t, int left) => new() { Text = t, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(left, 0, 8, 0), ForeColor = Theme.Dim };
+        FlatBtn B(string t, string glyph, Action a, string tip, BtnKind k = BtnKind.Quiet) =>
+            new(t, a, k, glyph) { Tip = tip, Margin = new Padding(0, 0, 2, 0), Anchor = AnchorStyles.Left };
 
         profileBox.SelectedIndexChanged += (_, _) =>
         {
@@ -154,18 +163,24 @@ sealed class MainForm : Form
             eng.Paused = pauseBox.Checked;
             eng.Touch();
             playBtn.Glyph = pauseBox.Checked ? "\uE768" : "\uE769";
+            playBtn.AccessibleName = pauseBox.Checked ? "Resume lighting" : "Pause lighting";
         };
         appsBox.TextChanged += (_, _) => { if (updatingUi) return; lock (eng.Sync) eng.Active.Apps = appsBox.Text; MarkDirty(); };
 
-        profileBox.Margin = new Padding(3, 4, 6, 3);
-        appsBox.Margin = new Padding(3, 4, 3, 3);
+        profileBox.Anchor = AnchorStyles.Left;
+        profileBox.Margin = new Padding(0, 0, 10, 0);
+        appsField.Dock = DockStyle.Fill;
+        appsField.Margin = new Padding(0);
+        Theme.Tips.SetToolTip(appsBox, "Program names, separated by commas. While one of them is in front, GlowForge switches to this profile and switches back afterwards.");
+        var delete = new FlatBtn("Delete", DeleteProfile, BtnKind.Danger, "\uE74D") { Tip = "Delete this profile", Anchor = AnchorStyles.Left, Margin = new Padding(14, 0, 0, 0) };
         bar.Controls.AddRange(new Control[]
         {
-            L("Profile"), profileBox,
-            Btn("New", NewProfile, 52), Btn("Copy", CopyProfile, 52), Btn("Rename", RenameProfile, 66), Btn("Delete", DeleteProfile, 60),
-            L("Switch to this profile when these apps run"), appsBox,
+            L("Profile", 0), profileBox,
+            B("New", "\uE710", NewProfile, "New profile"), B("Duplicate", "\uE8C8", CopyProfile, "Make a copy of this profile"),
+            B("Rename", "\uE8AC", RenameProfile, "Rename this profile"), delete,
+            L("Auto-switch for", 28), new Label { Width = 0, Margin = new Padding(0) }, appsField,
         });
-        var card = new RoundPanel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(4, 0, 4, 0) };
+        var card = new RoundPanel { Dock = DockStyle.Top, Height = 50 };
         card.Controls.Add(bar);
         return card;
     }
@@ -174,25 +189,28 @@ sealed class MainForm : Form
     {
         var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, BackColor = Theme.Panel, Padding = new Padding(8, 0, 8, 6) };
         t.Controls.Add(Theme.Header("Devices"));
-        t.Controls.Add(deviceList);
+        t.Controls.Add(new ScrollPanel(deviceList) { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) });
         t.Controls.Add(Theme.Header("Selected device"));
         t.Controls.Add(devName);
 
-        shapeRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+        shapeRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0), WrapContents = false };
         shapeBox.Items.AddRange(new object[] { "Auto", "Line", "Ring" });
-        shapeRow.Controls.Add(new Label { Text = "Shape", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
+        shapeRow.Controls.Add(new Label { Text = "Shape", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
+        shapeBox.Margin = new Padding(0, 0, 6, 0);
         shapeRow.Controls.Add(shapeBox);
-        var rot = new Button { Text = "⟳ 90°", Width = 60, Height = 25 };
-        rot.Click += (_, _) => EditDevice(l => l.Rotation = (l.Rotation + 90) % 360);
+        var rot = new FlatBtn("90°", () => EditDevice(l => l.Rotation = (l.Rotation + 90) % 360), glyph: "\uE7AD") { Tip = "Rotate a quarter turn" };
+        rot.AccessibleName = "Rotate 90 degrees";
         shapeRow.Controls.Add(rot);
         t.Controls.Add(shapeRow);
 
-        devBrightLabel = new Label { Text = "Device brightness", AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
+        devBright.Caption = "Device brightness";
+        devBright.Format = v => v + "%";
+        devBright.Margin = new Padding(0, 10, 0, 0);
+        devBrightLabel = new Label { Height = 0, Margin = new Padding(0) };
         t.Controls.Add(devBrightLabel);
         t.Controls.Add(devBright);
 
-        var arrange = new Button { Text = "Auto-arrange all devices", Dock = DockStyle.Fill, Height = 28, Margin = new Padding(0, 8, 0, 0) };
-        arrange.Click += (_, _) => { eng.ArrangeAll(); MarkDirty(); };
+        var arrange = new FlatBtn("Auto-arrange all devices", () => { eng.ArrangeAll(); MarkDirty(); }, glyph: "\uE8A9") { Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };
         t.Controls.Add(arrange);
         t.Controls.Add(new Label
         {
@@ -208,15 +226,14 @@ sealed class MainForm : Form
             t.SetCellPosition(t.Controls[i], new TableLayoutPanelCellPosition(0, i));
         }
 
-        deviceList.ItemCheck += (_, e) =>
+        deviceList.Checked += i =>
         {
-            if (updatingUi || e.Index < 0 || e.Index >= listed.Length) return;
-            lock (eng.Sync) listed[e.Index].Layout.Enabled = e.NewValue == CheckState.Checked;
+            if (i >= listed.Length) return;
+            lock (eng.Sync) listed[i].Layout.Enabled = deviceList[i].Checked;
             MarkDirty();
         };
-        deviceList.SelectedIndexChanged += (_, _) =>
+        deviceList.Selected += () =>
         {
-            if (updatingUi) return;
             int i = deviceList.SelectedIndex;
             lock (eng.Sync) view.Selected = i >= 0 && i < listed.Length ? listed[i] : null;
             SyncDeviceSelection();
@@ -229,26 +246,28 @@ sealed class MainForm : Form
     Control BuildRight()
     {
         var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, BackColor = Theme.Panel, Padding = new Padding(8, 0, 8, 6) };
-        t.Controls.Add(Theme.Header("Layers (top layer first)"));
-        t.Controls.Add(layerList);
+        t.Controls.Add(Theme.Header("Layers, top layer first"));
+        layerScroll = new ScrollPanel(layerList) { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
+        t.Controls.Add(layerScroll);
 
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
-        var add = new Button { Text = "+ Add effect", Width = 104, Height = 27 };
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0), WrapContents = false };
         var addMenu = BuildAddMenu();
-        add.Click += (_, _) => addMenu.Show(add, new Point(0, add.Height));
-        var remove = new Button { Text = "Remove", Width = 70, Height = 27 };
-        remove.Click += (_, _) => RemoveLayer();
-        var up = new Button { Text = "▲", Width = 36, Height = 27 };
-        up.Click += (_, _) => MoveLayer(+1);
-        var down = new Button { Text = "▼", Width = 36, Height = 27 };
-        down.Click += (_, _) => MoveLayer(-1);
-        buttons.Controls.AddRange(new Control[] { add, remove, up, down });
+        FlatBtn add = null;
+        add = new FlatBtn("Add effect", () => addMenu.Show(add, new Point(0, add.Height + 2)), glyph: "\uE710");
+        removeBtn = new FlatBtn("Remove", RemoveLayer, glyph: "\uE738") { Tip = "Remove the selected layer" };
+        upBtn = new FlatBtn("", () => MoveLayer(+1), glyph: "\uE70E") { Tip = "Move the layer up" };
+        downBtn = new FlatBtn("", () => MoveLayer(-1), glyph: "\uE70D") { Tip = "Move the layer down" };
+        upBtn.AccessibleName = "Move layer up";
+        downBtn.AccessibleName = "Move layer down";
+        buttons.Controls.AddRange(new Control[] { add, removeBtn, upBtn, downBtn });
         t.Controls.Add(buttons);
 
-        t.Controls.Add(new Label { Text = "Layer opacity", AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
+        opacityBar.Caption = "Layer opacity";
+        opacityBar.Format = v => v + "%";
+        opacityBar.Margin = new Padding(0, 10, 0, 0);
         t.Controls.Add(opacityBar);
-        var blendRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
-        blendRow.Controls.Add(new Label { Text = "Blend", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
+        var blendRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0), WrapContents = false };
+        blendRow.Controls.Add(new Label { Text = "Blend", AutoSize = true, Margin = new Padding(0, 6, 10, 0) });
         blendBox.Items.AddRange(Layer.Blends);
         blendRow.Controls.Add(blendBox);
         t.Controls.Add(blendRow);
@@ -258,24 +277,25 @@ sealed class MainForm : Form
         for (int i = 0; i < t.Controls.Count; i++)
         {
             var c = t.Controls[i];
-            t.RowStyles.Add(c == layerList ? new RowStyle(SizeType.Absolute, 170) : c == paramPanel ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
+            t.RowStyles.Add(c == layerScroll ? layerRow : c == paramPanel ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
         }
 
-        layerList.SelectedIndexChanged += (_, _) => { if (!updatingUi) ShowSelectedLayer(); };
-        layerList.ItemCheck += (_, e) =>
+        layerList.Selected += ShowSelectedLayer;
+        layerList.Checked += i =>
         {
-            if (updatingUi) return;
-            var l = LayerAt(e.Index);
+            var l = LayerAt(i);
             if (l == null) return;
-            lock (eng.Sync) l.Enabled = e.NewValue == CheckState.Checked;
+            lock (eng.Sync) l.Enabled = layerList[i].Checked;
             MarkDirty();
         };
+        layerList.RightClicked += _ => addMenu.Show(Cursor.Position);
         opacityBar.ValueChanged += (_, _) =>
         {
             if (updatingUi) return;
             var l = SelectedLayer();
             if (l == null) return;
             lock (eng.Sync) l.Opacity = opacityBar.Value / 100f;
+            UpdateLayerText();
             MarkDirty();
         };
         blendBox.SelectedIndexChanged += (_, _) =>
@@ -294,7 +314,7 @@ sealed class MainForm : Form
     // Lighting page: profile bar on top, devices card | canvas | layers card.
     Control BuildLightingPage()
     {
-        var page = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 14, 14, 14) };
+        var page = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(16, 14, 16, 14) };
         RoundPanel Card(Control inner, DockStyle dock, int width)
         {
             var c = new RoundPanel { Dock = dock, Width = width, Padding = new Padding(6, 6, 6, 6) };
@@ -303,11 +323,17 @@ sealed class MainForm : Form
         }
         var stage = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 0, 14, 0) };
         stage.Controls.Add(view);
+        var left = Card(BuildLeft(), DockStyle.Left, 272);
+        var right = Card(BuildRight(), DockStyle.Right, 340);
+        var top = BuildTop();
         page.Controls.Add(stage);
-        page.Controls.Add(Card(BuildLeft(), DockStyle.Left, 262));
-        page.Controls.Add(Card(BuildRight(), DockStyle.Right, 340));
-        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 14, BackColor = Theme.Bg });
-        page.Controls.Add(BuildTop());
+        page.Controls.Add(left);
+        page.Controls.Add(right);
+        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 14, BackColor = Theme.Bg, TabStop = false });
+        page.Controls.Add(top);
+        top.TabIndex = 0; left.TabIndex = 1; stage.TabIndex = 2; right.TabIndex = 3;
+        // narrower side cards on small windows, so the canvas keeps a useful size
+        page.Resize += (_, _) => { bool narrow = page.Width < 1150; left.Width = narrow ? 232 : 272; right.Width = narrow ? 300 : 340; };
         return page;
     }
 
@@ -315,17 +341,21 @@ sealed class MainForm : Form
     {
         var side = new Panel { Dock = DockStyle.Left, Width = 76, BackColor = Theme.Side };
         var logo = new PictureBox { Dock = DockStyle.Top, Height = 64, SizeMode = PictureBoxSizeMode.CenterImage, Image = Icon.ToBitmap(), BackColor = Theme.Side };
-        navLighting = new NavButton("\uEA80", "Lighting") { Dock = DockStyle.Top };
-        navCooling = new NavButton("\uE9CA", "Cooling") { Dock = DockStyle.Top };
         var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
-        navLighting.Click += (_, _) => ShowPage(false);
-        navCooling.Click += (_, _) => ShowPage(true);
         var menu = BuildSettingsMenu();
         settings.Click += (_, _) => menu.Show(settings, new Point(settings.Width, 0));
-        side.Controls.Add(navCooling);
-        side.Controls.Add(navLighting);
+        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling) };
+        // docked to the top: the last added is laid out first, so add bottom-up
+        foreach (var (pg, glyph, name, view) in order.Reverse())
+        {
+            var nav = new NavButton(glyph, name) { Dock = DockStyle.Top, TabIndex = (int)pg };
+            nav.Click += (_, _) => ShowPage(pg);
+            pages[pg] = (view, nav);
+            side.Controls.Add(nav);
+        }
         side.Controls.Add(logo);
         side.Controls.Add(settings);
+        settings.TabIndex = 50;
         return side;
     }
 
@@ -345,7 +375,7 @@ sealed class MainForm : Form
         now.Controls.Add(status);
         now.Controls.Add(nowLabel);
         nowLabel.Cursor = Cursors.Hand;
-        nowLabel.Click += (_, _) => ShowPage(false);
+        nowLabel.Click += (_, _) => ShowPage(Page.Lighting);
 
         var controls = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Side, Margin = new Padding(0), Anchor = AnchorStyles.None };
         var prev = new IconButton("\uE892", "Previous profile") { Margin = new Padding(4, 6, 4, 0) };
@@ -359,7 +389,9 @@ sealed class MainForm : Form
         var right = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = Theme.Side, Margin = new Padding(0) };
         var sun = new Label { Text = "\uE706", Font = new Font(Theme.IconFont, 12f), AutoSize = false, Width = 28, Height = 36, TextAlign = ContentAlignment.MiddleCenter, Tag = "dim" };
         brightBar.Width = 170; brightBar.Height = 36; brightBar.Margin = new Padding(0);
-        new ToolTip().SetToolTip(brightBar, "Brightness (Ctrl+Alt+PgUp / PgDn)");
+        brightBar.AccessibleName = "Brightness";
+        brightBar.Format = v => v + "%";
+        Theme.Tips.SetToolTip(brightBar, "Brightness (Ctrl+Alt+PgUp / PgDn)");
         right.Controls.AddRange(new Control[] { brightLabel, brightBar, sun });
 
         grid.Controls.Add(now, 0, 0);
@@ -372,7 +404,7 @@ sealed class MainForm : Form
 
     ContextMenuStrip BuildAddMenu()
     {
-        var m = DarkMenu();
+        var m = Theme.Menu();
         foreach (var group in Effects.Catalog.GroupBy(e => e.Category))
         {
             var sub = new ToolStripMenuItem(group.Key);
@@ -388,7 +420,7 @@ sealed class MainForm : Form
 
     ContextMenuStrip BuildSettingsMenu()
     {
-        var m = DarkMenu();
+        var m = Theme.Menu();
         var fps = new ToolStripMenuItem("Frame rate");
         foreach (var f in new[] { 30, 60, 90 })
         {
@@ -408,7 +440,7 @@ sealed class MainForm : Form
         var address = new ToolStripMenuItem("OpenRGB address…");
         address.Click += (_, _) =>
         {
-            var v = InputBox.Ask(this, "OpenRGB SDK server (host:port)", $"{cfg.Host}:{cfg.Port}");
+            var v = Dialog.Ask(this, "OpenRGB address", $"{cfg.Host}:{cfg.Port}", message: "Where the OpenRGB SDK server runs, as host:port.");
             if (v == null) return;
             var parts = v.Split(':');
             cfg.Host = parts[0];
@@ -422,7 +454,7 @@ sealed class MainForm : Form
         argb.Click += (_, _) =>
         {
             var cur = cfg.ArgbLeds ?? new[] { 0, 0 };
-            var v = InputBox.Ask(this, "LEDs on D_LED1, D_LED2 (0 = auto)", $"{cur[0]}, {cur[1]}");
+            var v = Dialog.Ask(this, "ARGB LED counts", $"{cur[0]}, {cur[1]}", message: "LEDs on D_LED1 and D_LED2, separated by a comma. 0 = detect.");
             if (v == null) return;
             var parts = v.Split(',', ';', ' ').Where(s => s.Length > 0).Select(s => int.TryParse(s, out int n) ? Math.Clamp(n, 0, 1024) : 0).ToArray();
             cfg.ArgbLeds = new[] { parts.ElementAtOrDefault(0), parts.ElementAtOrDefault(1) };
@@ -445,7 +477,7 @@ sealed class MainForm : Form
 
     ContextMenuStrip BuildTrayMenu()
     {
-        var m = DarkMenu();
+        var m = Theme.Menu();
         var profiles = new ToolStripMenuItem("Profile");
         profiles.DropDownItems.Add("-");
         profiles.DropDownOpening += (_, _) =>
@@ -468,23 +500,6 @@ sealed class MainForm : Form
         m.Items.Add("Exit", null, (_, _) => ExitApp());
         m.Opening += (_, _) => pause.Checked = pauseBox.Checked;
         return m;
-    }
-
-    static ContextMenuStrip DarkMenu() => new() { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), ForeColor = Theme.Text, BackColor = Theme.Panel };
-
-    sealed class DarkColors : ProfessionalColorTable
-    {
-        public override Color ToolStripDropDownBackground => Theme.Panel;
-        public override Color ImageMarginGradientBegin => Theme.Panel;
-        public override Color ImageMarginGradientMiddle => Theme.Panel;
-        public override Color ImageMarginGradientEnd => Theme.Panel;
-        public override Color MenuItemSelected => Theme.Hover;
-        public override Color MenuItemBorder => Theme.Hover;
-        public override Color MenuBorder => Theme.Line;
-        public override Color SeparatorDark => Theme.Line;
-        public override Color CheckBackground => Theme.Accent;
-        public override Color CheckSelectedBackground => Theme.AccentHi;
-        public override Color CheckPressedBackground => Theme.AccentHi;
     }
 
     // ---------------- profiles ----------------
@@ -527,7 +542,7 @@ sealed class MainForm : Form
 
     void NewProfile()
     {
-        var name = InputBox.Ask(this, "New profile", UniqueName("My profile"));
+        var name = Dialog.Ask(this, "New profile", UniqueName("My profile"), "Create");
         if (name == null) return;
         var p = new Profile { Name = UniqueName(name), Layers = { Layer.Make("rainbow") } };
         lock (eng.Sync) cfg.Profiles.Add(p);
@@ -543,7 +558,7 @@ sealed class MainForm : Form
 
     void RenameProfile()
     {
-        var name = InputBox.Ask(this, "Rename profile", eng.Active.Name);
+        var name = Dialog.Ask(this, "Rename profile", eng.Active.Name, "Rename");
         if (name == null || name == eng.Active.Name) return;
         // a different name for this same profile (even just in other capitals) isn't a clash with itself
         eng.Active.Name = name.Equals(eng.Active.Name, StringComparison.OrdinalIgnoreCase) ? name : UniqueName(name);
@@ -554,8 +569,8 @@ sealed class MainForm : Form
 
     void DeleteProfile()
     {
-        if (cfg.Profiles.Count <= 1) return;
-        if (MessageBox.Show(this, $"Delete profile \"{eng.Active.Name}\"?", "GlowForge", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (cfg.Profiles.Count <= 1) { Dialog.Confirm(this, "Delete profile", "This is your only profile, so it can't be deleted. Make a new one first.", "OK"); return; }
+        if (!Dialog.Confirm(this, "Delete profile", $"Delete \u201C{eng.Active.Name}\u201D and its layers? This can't be undone.", "Delete")) return;
         Profile next;
         lock (eng.Sync)
         {
@@ -590,16 +605,20 @@ sealed class MainForm : Form
 
     Layer SelectedLayer() => layerList.SelectedIndex >= 0 ? LayerAt(layerList.SelectedIndex) : null;
 
-    static string LayerText(Layer l) => l.Blend == "Normal" ? l.Effect.Name : $"{l.Effect.Name}  ·  {l.Blend}";
+    static Row LayerRow(Layer l) => new()
+    {
+        Title = l.Effect.Name, Checked = l.Enabled,
+        Right = l.Blend == "Normal" ? (l.Opacity < 1 ? $"{l.Opacity:0%}" : null) : l.Blend + (l.Opacity < 1 ? $" {l.Opacity:0%}" : ""),
+    };
 
     void RefreshLayers(int select = 0)
     {
-        updatingUi = true;
-        layerList.Items.Clear();
         var layers = eng.Active.Layers;
-        for (int i = layers.Count - 1; i >= 0; i--) layerList.Items.Add(LayerText(layers[i]), layers[i].Enabled);
-        if (layerList.Items.Count > 0) layerList.SelectedIndex = Math.Clamp(select, 0, layerList.Items.Count - 1);
-        updatingUi = false;
+        var rows = new List<Row>();
+        for (int i = layers.Count - 1; i >= 0; i--) rows.Add(LayerRow(layers[i]));
+        layerList.Fill(rows, rows.Count > 0 ? Math.Clamp(select, 0, rows.Count - 1) : -1);
+        // the list is as tall as its layers (2 to 5 rows), so Effect settings gets the rest
+        layerRow.Height = Math.Clamp(rows.Count, 2, 5) * layerList.RowHeight + 6;
         ShowSelectedLayer();
     }
 
@@ -607,16 +626,18 @@ sealed class MainForm : Form
     {
         var l = SelectedLayer();
         if (l == null) return;
-        updatingUi = true;
-        layerList.Items[layerList.SelectedIndex] = LayerText(l);
-        updatingUi = false;
+        var r = LayerRow(l);
+        layerList[layerList.SelectedIndex].Right = r.Right;
+        layerList.Invalidate();
     }
 
     void ShowSelectedLayer()
     {
         var l = SelectedLayer();
         updatingUi = true;
-        opacityBar.Enabled = blendBox.Enabled = l != null;
+        opacityBar.Enabled = blendBox.Enabled = removeBtn.Enabled = l != null;
+        upBtn.Enabled = l != null && layerList.SelectedIndex > 0;
+        downBtn.Enabled = l != null && layerList.SelectedIndex < layerList.Count - 1;
         if (l != null)
         {
             opacityBar.Value = (int)Math.Round(l.Opacity * 100);
@@ -660,18 +681,20 @@ sealed class MainForm : Form
 
     // ---------------- devices ----------------
 
+    static Row DeviceRow(RgbDevice d) => new()
+    {
+        Title = d.DisplayName, Sub = d.Summary, Checked = d.Layout.Enabled,
+        Tip = $"{d.Name}\n{(string.IsNullOrEmpty(d.Vendor) ? d.TypeName : d.Vendor + " " + d.TypeName)}, {d.Summary}",
+    };
+
     void RefreshDevices()
     {
-        updatingUi = true;
-        deviceList.Items.Clear();
         lock (eng.Sync)
         {
             listed = eng.Devices.ToArray();
-            foreach (var d in listed)
-                deviceList.Items.Add($"{d.Name}  ({d.TypeName}, {d.LedCount} LEDs)", d.Layout.Enabled);
             if (view.Selected != null && !eng.Devices.Contains(view.Selected)) view.ClearSelection();
+            deviceList.Fill(listed.Select(DeviceRow), Array.IndexOf(listed, view.Selected));
         }
-        updatingUi = false;
         SyncDeviceSelection();
     }
 
@@ -679,18 +702,17 @@ sealed class MainForm : Form
     {
         updatingUi = true;
         var d = view.Selected;
-        int idx;
-        idx = d == null ? -1 : Array.IndexOf(listed, d);
-        if (idx < deviceList.Items.Count) deviceList.SelectedIndex = idx;
+        deviceList.SelectedIndex = d == null ? -1 : Array.IndexOf(listed, d);
         // With nothing selected, hide the per-device controls instead of showing dead (white, disabled) ones.
-        shapeRow.Visible = devBrightLabel.Visible = devBright.Visible = d != null;
+        shapeRow.Visible = devBright.Visible = d != null;
         if (d != null)
         {
-            devName.Text = $"{d.Name}\n{(string.IsNullOrEmpty(d.Vendor) ? d.TypeName : d.Vendor + " · " + d.TypeName)} · {d.LedCount} LEDs";
+            devName.Text = $"{d.DisplayName}\n{d.Summary}";
+            Theme.Tips.SetToolTip(devName, d.Name);
             shapeBox.SelectedItem = d.Layout.Shape;
             devBright.Value = (int)Math.Round(Math.Clamp(d.Layout.Brightness, 0, 1) * 100);
         }
-        else devName.Text = "Click a device on the canvas";
+        else { devName.Text = "Click a device on the canvas or in the list."; Theme.Tips.SetToolTip(devName, null); }
         updatingUi = false;
         view.Invalidate();
     }
@@ -747,15 +769,34 @@ sealed class MainForm : Form
     // Logoff or shutdown: the fans go back to the BIOS before Windows ends the process.
     void OnSessionEnding(object sender, SessionEndingEventArgs e) => fans.RestoreAll();
 
-    void ShowPage(bool coolingPage)
+    // Pages swap without a flash: drawing is held while they swap, then the window paints once, composited.
+    void ShowPage(Page p)
     {
+        page = p;
+        bool shown = IsHandleCreated && Visible;
+        if (shown) SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
         SuspendLayout();
-        lightingPage.Visible = !coolingPage;
-        cooling.Visible = coolingPage;
-        navLighting.Selected = !coolingPage;
-        navCooling.Selected = coolingPage;
+        foreach (var (k, (v, nav)) in pages)
+        {
+            if (k == p) v.Visible = true;
+            nav.Selected = k == p;
+        }
+        foreach (var (k, (v, _)) in pages) if (k != p) v.Visible = false;
         ResumeLayout();
+        if (!shown) return;
+        SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+        int ex = GetWindowLong(Handle, GWL_EXSTYLE);
+        SetWindowLong(Handle, GWL_EXSTYLE, ex | WS_EX_COMPOSITED);
+        RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);   // invalidate, erase, all children, update now
+        SetWindowLong(Handle, GWL_EXSTYLE, ex);
+        eng.Touch();
     }
+
+    const int WM_SETREDRAW = 0x000B, GWL_EXSTYLE = -20, WS_EX_COMPOSITED = 0x02000000;
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr rgn, uint flags);
 
     // PawnIO only opens for administrators. The new copy waits for this one to close (see Program.cs).
     void RestartAsAdmin()

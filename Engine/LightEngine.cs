@@ -79,7 +79,8 @@ public sealed class LightEngine : IDisposable
         float bottom = 0;
         foreach (var d in Devices)
             if (Config.Layouts.TryGetValue(d.Key, out var l)) bottom = Math.Max(bottom, l.Y + l.H);
-        float x = 4, y = bottom > 0 ? bottom + 4 : 4, rowH = 0;
+        // 8 canvas units between rows leave room for the device names drawn above each one
+        float x = 4, y = bottom > 0 ? bottom + 8 : 8, rowH = 0;
         foreach (var d in Devices)
         {
             if (!Config.Layouts.TryGetValue(d.Key, out var l))
@@ -87,7 +88,7 @@ public sealed class LightEngine : IDisposable
                 var s = d.DefaultSize();
                 if (d.Name.Contains("Fan", StringComparison.OrdinalIgnoreCase) && d.Zones.All(z => z.Matrix == null))
                     s = new SizeF(18, 18);
-                if (x + s.Width > CW - 2) { x = 4; y += rowH + 4; rowH = 0; }
+                if (x + s.Width > CW - 2) { x = 4; y += rowH + 8; rowH = 0; }
                 l = new DeviceLayout { X = x, Y = Math.Min(y, CH - s.Height), W = s.Width, H = s.Height };
                 if (s.Width == s.Height && d.LedCount > 4 && d.Zones.All(z => z.Matrix == null)) l.Shape = "Ring";
                 Config.Layouts[d.Key] = l;
