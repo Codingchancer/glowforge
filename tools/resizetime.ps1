@@ -1,7 +1,7 @@
 # Times window resizes of the running GlowForge (run elevated when GlowForge runs as admin).
 # Each step: SetWindowPos (waits for the window to handle the size change and lay out), then a synchronous repaint.
 # Usage: resizetime.ps1 -Out <file> [-Steps 30]
-param([string]$Out = "resizetime.txt", [int]$Steps = 30, [string]$Exe = "")
+param([string]$Out = "resizetime.txt", [int]$Steps = 30, [string]$Exe = "", [string]$Name = "GlowForge")
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class R {
@@ -14,7 +14,7 @@ public static class R {
 }
 "@
 # -Exe picks one copy when several run (a non-admin script can't resize the admin copy: Windows ignores it)
-$p = Get-Process GlowForge | Where-Object { $_.MainWindowHandle -ne 0 -and (-not $Exe -or $_.Path -eq $Exe) } | Select-Object -First 1
+$p = Get-Process $Name | Where-Object { $_.MainWindowHandle -ne 0 -and (-not $Exe -or $_.Path -eq $Exe) } | Select-Object -First 1
 if (-not $p) { throw "no GlowForge window" + $(if ($Exe) { " for $Exe" }) }
 $h = $p.MainWindowHandle
 [R]::ShowWindow($h, 9) | Out-Null

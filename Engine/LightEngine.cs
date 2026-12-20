@@ -572,29 +572,25 @@ public sealed class LightEngine : IDisposable
         }
     }
 
+    readonly int[] previewPixels = new int[CW * CH];
+
     public void CopyPreview(Bitmap bmp)
     {
+        // Wait for the lock BEFORE locking the bitmap: on the UI thread a lock wait pumps window messages,
+        // and a paint arriving then drew the locked bitmap ("Bitmap region is already locked").
+        lock (Sync)
+        {
+            for (int i = 0; i < previewPixels.Length; i++)
+            {
+                var p = preview[i];
+                previewPixels[i] = unchecked((int)(0xFF000000u | (uint)Rgba.Byte(p.R) << 16 | (uint)Rgba.Byte(p.G) << 8 | (uint)Rgba.Byte(p.B)));
+            }
+        }
         var data = bmp.LockBits(new Rectangle(0, 0, CW, CH), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
         try
         {
-            unsafe
-            {
-                lock (Sync)
-                {
-                    for (int y = 0; y < CH; y++)
-                    {
-                        byte* row = (byte*)data.Scan0 + y * data.Stride;
-                        for (int x = 0; x < CW; x++)
-                        {
-                            var p = preview[y * CW + x];
-                            row[x * 4] = (byte)Rgba.Byte(p.B);
-                            row[x * 4 + 1] = (byte)Rgba.Byte(p.G);
-                            row[x * 4 + 2] = (byte)Rgba.Byte(p.R);
-                            row[x * 4 + 3] = 255;
-                        }
-                    }
-                }
-            }
+            for (int y = 0; y < CH; y++)
+                System.Runtime.InteropServices.Marshal.Copy(previewPixels, y * CW, data.Scan0 + y * data.Stride, CW);
         }
         finally { bmp.UnlockBits(data); }
     }
