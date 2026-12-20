@@ -4,3 +4,4 @@ obj/
 .vs/
 probe.txt
 glowforge.json
+dist/

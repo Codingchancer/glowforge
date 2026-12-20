@@ -24,5 +24,8 @@
   <Target Name="FanGuardExe" AfterTargets="Build">
     <Copy SourceFiles="$(OutDir)GlowForge.exe" DestinationFiles="$(OutDir)GlowForgeFanGuard.exe" SkipUnchangedFiles="true" />
   </Target>
+  <Target Name="FanGuardExePublish" AfterTargets="Publish">
+    <Copy SourceFiles="$(PublishDir)GlowForge.exe" DestinationFiles="$(PublishDir)GlowForgeFanGuard.exe" />
+  </Target>
 
 </Project>
