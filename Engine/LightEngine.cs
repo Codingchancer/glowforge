@@ -214,7 +214,7 @@ public sealed class LightEngine : IDisposable
             bool render = !Suspended && (!Paused || PreviewVisible);
             bool moving = false;
             if (render) lock (Sync) moving = Render(frameStart, dt);
-            if (!Paused && !Suspended) Send();
+            if (!Suspended) Send();   // while paused this sends black (once: unchanged frames aren't sent again)
 
             frames++;
             if (frameStart - fpsT >= 1) { Fps = (float)(frames / (frameStart - fpsT)); frames = 0; fpsT = frameStart; }
@@ -462,8 +462,9 @@ public sealed class LightEngine : IDisposable
             {
                 Wake.WaitOne(250);
                 if (!Run) break;
-                // the 250 ms timeout must not sneak frames out while paused or while Windows sleeps
-                if (Eng.Paused || Eng.Suspended) { last.Clear(); continue; }
+                // the 250 ms timeout must not sneak frames out while Windows sleeps
+                if (Eng.Suspended) { last.Clear(); continue; }
+                bool dark = Eng.Paused;   // paused = lights off: black frames, sent once (or as keep-alive where a driver needs it)
                 bool wrote = false, failed = false;
                 sw.Restart();
                 foreach (var d in Devices)
@@ -472,7 +473,7 @@ public sealed class LightEngine : IDisposable
                     lock (Eng.Sync)
                     {
                         if (!d.Layout.Enabled || d.LedCount == 0) continue;
-                        snap = (uint[])d.Out.Clone();
+                        snap = dark ? new uint[d.Out.Length] : (uint[])d.Out.Clone();
                     }
                     if (!Driver.AlwaysSend && last.TryGetValue(d, out var prev) && prev.AsSpan().SequenceEqual(snap)) continue;
                     try
@@ -565,10 +566,11 @@ public sealed class LightEngine : IDisposable
         foreach (var d in devs)
         {
             if (!d.Layout.Enabled || d.LedCount == 0) continue;
-            if (d.LastSent != null && d.LastSent.AsSpan().SequenceEqual(d.Out)) continue;
-            try { Client.UpdateLeds(d.Index, d.Out); }
+            var frame = Paused ? new uint[d.Out.Length] : d.Out;   // paused = lights off
+            if (d.LastSent != null && d.LastSent.AsSpan().SequenceEqual(frame)) continue;
+            try { Client.UpdateLeds(d.Index, frame); }
             catch { Client.Close(); Status = "Lost connection to OpenRGB — use Settings > Rescan devices"; return; }
-            d.LastSent = (uint[])d.Out.Clone();
+            d.LastSent = (uint[])frame.Clone();
         }
     }
 
