@@ -236,7 +236,7 @@ public sealed class LightEngine : IDisposable
         touched = false;
         ctx.T = t;
         ctx.Dt = dt;
-        bool needAudio = false, needScreen = false, needKeys = false, needSensors = false;
+        bool needAudio = false, needScreen = false, needKeys = false, needSensors = false, needGame = false;
         foreach (var l in Active.Layers)
         {
             if (!l.Enabled) continue;
@@ -244,7 +244,9 @@ public sealed class LightEngine : IDisposable
             needScreen |= l.Effect.UsesScreen;
             needKeys |= l.Effect.UsesKeys;
             needSensors |= l.Effect.UsesSensors;
+            needGame |= l.Effect.UsesGame;
         }
+        if (needGame) { GameInput.Shared.Want(); GameInput.Shared.Snapshot(ctx.Game); }
         if (needAudio) audio.Snapshot(ctx.Audio, dt);
         if (needScreen) { screen.Want(); screen.Snapshot(ctx.Screen); }
         if (needSensors) { sensors.Want(); sensors.Snapshot(ctx.Sys); }

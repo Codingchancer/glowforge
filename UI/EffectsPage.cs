@@ -25,7 +25,7 @@ sealed class EffectsPage : Panel
     public event Action<string> Use, AddLayer;
     public event Action Undo, FavouritesChanged;
 
-    static readonly string[] Categories = { "All", "Favourites", "Ambient", "Audio", "Screen", "Reactive", "System" };
+    static readonly string[] Categories = { "All", "Favourites", "Ambient", "Audio", "Screen", "Reactive", "System", "Game" };
 
     public EffectsPage(AppConfig config, Func<Profile> activeProfile)
     {
@@ -333,7 +333,7 @@ sealed class EffectCard : Pressable
         Invalidate(PreviewRect);
     }
 
-    bool NeedsFakeInput => fx.UsesKeys || fx.UsesAudio || fx.UsesSensors || fx.UsesScreen;
+    bool NeedsFakeInput => fx.UsesKeys || fx.UsesAudio || fx.UsesSensors || fx.UsesScreen || fx.UsesGame;
 
     // Made-up inputs, so audio, screen, key and sensor effects show what they do without listening to anything.
     void Feed(float dt)
@@ -364,6 +364,19 @@ sealed class EffectCard : Pressable
             a.Mid = 0.45f + 0.2f * (float)Math.Sin(t * 3);
             a.High = 0.35f + 0.2f * (float)Math.Sin(t * 7 + 1);
             a.Level = 0.35f + 0.4f * kick;
+            int n = (int)(t * 2.1);
+            if (n != a.Beats) a.Beats = n;
+            a.Beat = (float)Math.Max(0, 1 - beat / 2.1 / 0.2);   // 200 ms fade after each beat
+            a.Bpm = 126;
+        }
+        if (fx.UsesGame)
+        {
+            // a made-up CS2 round: health falls in steps over 8 s, a kill every 3 s, then it starts again
+            var g = ctx.Game;
+            double r = t % 8;
+            g.Game = "CS2"; g.Team = "CT"; g.Alive = true; g.Bomb = ""; g.Flash = 0; g.Burning = 0;
+            g.Health = (float)Math.Max(0.1, 1 - Math.Floor(r * 1.2) * 0.13);
+            if ((int)(t / 3) != g.Kills) { g.Kills = (int)(t / 3); g.KillAt = Environment.TickCount64; }
         }
         if (fx.UsesSensors)
         {
@@ -484,6 +497,7 @@ static class EffectInfo
         ["ripple"] = "Rings spread from every key you press",
         ["keyglow"] = "Keys glow where you type",
         ["system"] = "Shows CPU or GPU load and temperature",
+        ["game"] = "Health and the bomb in CS2 or League",
     };
     public static string About(string id) => about.TryGetValue(id, out var s) ? s : "";
 }

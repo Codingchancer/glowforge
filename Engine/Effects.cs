@@ -30,6 +30,7 @@ public sealed class Ctx
     public readonly ScreenState Screen = new();
     public readonly SensorState Sys = new();
     public readonly List<PointF> Keys = new();
+    public readonly GameState Game = new();
 }
 
 public abstract class Effect
@@ -41,6 +42,7 @@ public abstract class Effect
     public virtual bool UsesScreen => false;
     public virtual bool UsesKeys => false;
     public virtual bool UsesSensors => false;
+    public virtual bool UsesGame => false;
     // true while the next frame would look the same as this one (unless a setting, key or sensor changes)
     public virtual bool Still => false;
     // draws only parts of the canvas (key presses, beats, a moving bar): meant to go on top of another effect
@@ -69,7 +71,7 @@ public static class Effects
         () => new SpectrumFx(), () => new PulseFx(), () => new AudioRainbowFx(),
         () => new ScreenFx(),
         () => new RippleFx(), () => new KeyGlowFx(),
-        () => new SystemFx(),
+        () => new SystemFx(), () => new GameFx(),
     };
 
     public static readonly List<Effect> Catalog = Makers.Select(m => m()).ToList();
@@ -742,5 +744,79 @@ sealed class SystemFx : Effect
         for (int y = 0; y < c.H; y++)
             for (int x = 0; x < c.W; x++)
                 c.Px[y * c.W + x] = (x + 0.5f) / c.W <= shown ? col : Rgba.Black;
+    }
+}
+
+// ---------------- Game ----------------
+
+// Reacts to what CS2 or League of Legends report through their official local APIs: team colour, health,
+// flashbangs, fire, the bomb's fuse, kills and death. Shows the idle colour when no game is sending.
+sealed class GameFx : Effect
+{
+    public override string Id => "game";
+    public override string Name => "Game Events";
+    public override string Category => "Game";
+    public override bool UsesGame => true;
+    readonly ChoiceParam health;
+    readonly ColorParam idle, team1, team2;
+    readonly BoolParam flash, bomb, kills;
+    float shownHp = 1;
+    public GameFx()
+    {
+        health = Ch("health", "Health", 0, "Bar from left", "Turns red when low", "Don't show");
+        idle = C("idle", "No game running", Color.FromArgb(40, 50, 120));
+        team1 = C("team1", "Team colour: CT / blue side", Color.FromArgb(40, 110, 255));
+        team2 = C("team2", "Team colour: T / red side", Color.FromArgb(255, 120, 0));
+        flash = B("flash", "Flash white when blinded", true);
+        bomb = B("bomb", "Bomb fuse (CS2)", true);
+        kills = B("kills", "Flash on kills", true);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        var g = k.Game;
+        if (g.Game.Length == 0) { c.Fill(Rgba.From(idle.Value)); return; }
+        long now = Environment.TickCount64;
+        bool side1 = g.Team is "CT" or "ORDER";
+        var baseCol = Rgba.From(side1 ? team1.Value : team2.Value);
+        shownHp += (g.Health - shownHp) * MathF.Min(1, k.Dt * 6);
+
+        if (!g.Alive) { c.Fill(Rgba.Lerp(Rgba.Black, baseCol, 0.12f)); return; }
+        var red = new Rgba(1, 0, 0, 1);
+        if (health.Index == 1 && shownHp < 0.5f)
+        {
+            // below half health the colour moves to red, and under 25% it throbs
+            float t = (0.5f - shownHp) / 0.5f;
+            if (shownHp < 0.25f) t *= 0.75f + 0.25f * MathF.Sin((float)k.T * 8);
+            baseCol = Rgba.Lerp(baseCol, red, Math.Clamp(t, 0, 1));
+        }
+        if (health.Index == 0)
+            for (int y = 0; y < c.H; y++)
+                for (int x = 0; x < c.W; x++)
+                    c.Px[y * c.W + x] = (x + 0.5f) / c.W <= shownHp ? baseCol : Rgba.Lerp(Rgba.Black, red, 0.15f);
+        else c.Fill(baseCol);
+
+        if (g.Burning > 0)
+        {
+            for (int i = 0; i < c.Px.Length; i++)
+            {
+                float f = g.Burning * (0.6f + 0.4f * (float)k.Rnd.NextDouble());
+                c.Px[i] = Rgba.Lerp(c.Px[i], new Rgba(1, 0.35f, 0, 1), f);
+            }
+        }
+        if (bomb.Value && g.Bomb == "planted" && g.BombPlantedAt > 0)
+        {
+            // the CS2 fuse is 40 s: beeps speed up from 1 per second to ~6 per second at the end
+            float since = (now - g.BombPlantedAt) / 1000f;
+            float rate = 1 + 5 * MathF.Pow(Math.Clamp(since / 40, 0, 1), 2);
+            float beep = MathF.Pow(MathF.Max(0, MathF.Sin(since * rate * MathF.PI * 2)), 6);
+            for (int i = 0; i < c.Px.Length; i++) c.Px[i] = Rgba.Lerp(c.Px[i], red, beep * 0.85f);
+        }
+        if (kills.Value && g.KillAt > 0 && now - g.KillAt < 400)
+        {
+            float f = 1 - (now - g.KillAt) / 400f;
+            for (int i = 0; i < c.Px.Length; i++) c.Px[i] = Rgba.Lerp(c.Px[i], new Rgba(1, 1, 1, 1), f * 0.8f);
+        }
+        if (flash.Value && g.Flash > 0)
+            for (int i = 0; i < c.Px.Length; i++) c.Px[i] = Rgba.Lerp(c.Px[i], new Rgba(1, 1, 1, 1), g.Flash);
     }
 }

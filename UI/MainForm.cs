@@ -524,8 +524,16 @@ sealed class MainForm : Form
         m.Opening += (_, _) => useOrgb.Checked = cfg.UseOpenRgb;
         var folder = new ToolStripMenuItem("Open settings folder");
         folder.Click += (_, _) => Process.Start("explorer.exe", AppContext.BaseDirectory);
+        var cs2 = new ToolStripMenuItem("Set up CS2 for the Game Events effect");
+        cs2.Click += (_, _) =>
+        {
+            string msg;
+            try { msg = GameInput.SetUpCs2(); } catch (Exception ex) { msg = "Couldn't write CS2's settings file: " + ex.Message; }
+            Dialog.Okay(this, "CS2 game events", msg, "OK");
+        };
+        m.Opening += (_, _) => cs2.Text = GameInput.Cs2CfgFile is { } f && File.Exists(f) ? "CS2 is set up for the Game Events effect (set up again)" : "Set up CS2 for the Game Events effect";
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, test, useOrgb, address, folder, new ToolStripSeparator(), keys });
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, test, useOrgb, address, folder, new ToolStripSeparator(), cs2, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }
