@@ -52,6 +52,44 @@ sealed class ThemedCheckedList : CheckedListBox
     protected override void OnSelectedIndexChanged(EventArgs e) { Invalidate(); base.OnSelectedIndexChanged(e); }
 }
 
+// Rounded accent button for a page's main action (same 8 px radius as the cards).
+sealed class PillButton : Control
+{
+    bool hover, down;
+
+    public PillButton(string text, int width = 200, int height = 34)
+    {
+        Text = text;
+        Size = new Size(width, height);
+        Cursor = Cursors.Hand;
+        AccessibleName = text;
+        AccessibleRole = AccessibleRole.PushButton;
+        TabStop = true;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode is Keys.Enter or Keys.Space) OnClick(EventArgs.Empty); base.OnKeyDown(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override AccessibleObject CreateAccessibilityInstance() => new ClickableAccessible(this);
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var path = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 8);
+        using var b = new SolidBrush(down ? Theme.Accent : hover ? Theme.AccentHi : Theme.Accent);
+        g.FillPath(b, path);
+        if (Focused && ShowFocusCues) { using var fp = new Pen(Theme.Text, 1.5f); g.DrawPath(fp, path); }
+        TextRenderer.DrawText(g, Text, Theme.Head, ClientRectangle, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
+
 // Sidebar entry: icon glyph above a small label, accent bar when selected.
 sealed class NavButton : Control
 {

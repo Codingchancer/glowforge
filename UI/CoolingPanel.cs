@@ -10,7 +10,7 @@ sealed class CoolingPanel : Panel
     readonly FanService fans;
     readonly AppConfig cfg;
     readonly Label status = new() { AutoSize = false, Dock = DockStyle.Top, Height = 40, Tag = "dim" };
-    readonly Button adminBtn = new() { Text = "Restart as administrator", Width = 200, Height = 32, Tag = "keep", BackColor = Theme.Accent, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) };
+    readonly PillButton adminBtn = new("Restart as administrator") { Dock = DockStyle.Left };
     readonly Label temps = new() { AutoSize = false, Dock = DockStyle.Top, Height = 22, Tag = "dim", Padding = new Padding(4, 0, 0, 0) };
     readonly FlowLayoutPanel cards = new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(0, 10, 0, 0) };
     readonly System.Windows.Forms.Timer tick = new() { Interval = 1000 };
@@ -25,10 +25,22 @@ sealed class CoolingPanel : Panel
         BackColor = Theme.Bg;
         Padding = new Padding(20, 14, 20, 6);
 
-        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
+        // Without admin rights the page is one card that says why and offers the restart.
+        var top = new Panel { Dock = DockStyle.Top, Height = 150, Padding = new Padding(0, 6, 0, 0), Visible = !FanService.IsAdmin };
+        var card = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 14, 18, 16) };
         adminBtn.Click += (_, _) => RestartAsAdmin?.Invoke();
-        adminBtn.Visible = !FanService.IsAdmin;
-        top.Controls.Add(adminBtn);
+        var btnRow = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.Panel };
+        btnRow.Controls.Add(adminBtn);
+        card.Controls.Add(new Label
+        {
+            Text = "GlowForge reads and controls the fan chip through the PawnIO driver, which Windows only allows for administrators. "
+                 + "Until then the BIOS keeps controlling your fans.",
+            Dock = DockStyle.Fill, Tag = "dim", Padding = new Padding(0, 4, 0, 0),
+        });
+        card.Controls.Add(btnRow);
+        card.Controls.Add(new Label { Text = "Fan control needs administrator rights", Font = Theme.Big, Dock = DockStyle.Top, Height = 24 });
+        top.Controls.Add(card);
+        status.Visible = FanService.IsAdmin;
 
         Controls.Add(cards);
         Controls.Add(temps);
@@ -43,7 +55,7 @@ sealed class CoolingPanel : Panel
 
     void RefreshView()
     {
-        status.Text = fans.Status + (FanService.IsAdmin ? "" : "  GlowForge reads and controls the fan chip through the PawnIO driver, which Windows only allows for administrators.");
+        status.Text = fans.Status;
         var t = fans.Temps;
         temps.Text = t.Length == 0 ? "" : string.Join("   ·   ", t.Take(8).Select(x => $"{x.Name} {x.Value:0} °C"));
 
