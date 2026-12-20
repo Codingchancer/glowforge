@@ -21,6 +21,12 @@
   </ItemGroup>
 
   <!-- The fan guard is the same program under another name, so killing GlowForge.exe by name leaves it running. -->
+  <!-- the test project lives in tests\ and builds on its own -->
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+    <None Remove="tests\**" />
+  </ItemGroup>
+
   <Target Name="FanGuardExe" AfterTargets="Build">
     <Copy SourceFiles="$(OutDir)GlowForge.exe" DestinationFiles="$(OutDir)GlowForgeFanGuard.exe" SkipUnchangedFiles="true" />
   </Target>
