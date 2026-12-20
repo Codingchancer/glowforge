@@ -367,6 +367,7 @@ sealed class MainForm : Form, IApiHost
             MarkDirty();
         };
         paramPanel.Changed += MarkDirty;
+        paramPanel.SetUpGames += SetUpGames;
         return t;
     }
 
@@ -573,12 +574,7 @@ sealed class MainForm : Form, IApiHost
         var folder = new ToolStripMenuItem("Open settings folder");
         folder.Click += (_, _) => Process.Start("explorer.exe", AppContext.BaseDirectory);
         var cs2 = new ToolStripMenuItem("Set up CS2 and Dota 2 for the Game Events effect");
-        cs2.Click += (_, _) =>
-        {
-            string msg;
-            try { msg = GameInput.SetUpGames(); } catch (Exception ex) { msg = "Couldn't write the game's settings file: " + ex.Message; }
-            Dialog.Okay(this, "Game events", msg, "OK");
-        };
+        cs2.Click += (_, _) => SetUpGames();
         m.Opening += (_, _) => cs2.Text = GameInput.GamesSetUp ? "Games are set up for the Game Events effect (set up again)" : "Set up CS2 and Dota 2 for the Game Events effect";
         var share = new ToolStripMenuItem("Share devices with OpenRGB apps (port 6742)") { CheckOnClick = true };
         share.Click += (_, _) => { cfg.OrgbServer = share.Checked; MarkDirty(); StartOrgbServer(); };
@@ -938,6 +934,14 @@ sealed class MainForm : Form, IApiHost
         }
         updatingUi = false;
         paramPanel.ShowEffect(l?.Effect);
+    }
+
+    void SetUpGames()
+    {
+        string msg;
+        try { msg = GameInput.SetUpGames(); } catch (Exception ex) { msg = "Couldn't write the game's settings file: " + ex.Message; }
+        Dialog.Okay(this, "Game events", msg, "OK");
+        paramPanel.ShowEffect(SelectedLayer()?.Effect);   // the hint above the game effect's settings changes once set up
     }
 
     void AddLayer(string id)

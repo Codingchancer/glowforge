@@ -765,8 +765,8 @@ sealed class GameFx : Effect
     {
         health = Ch("health", "Health", 0, "Bar from left", "Turns red when low", "Don't show");
         idle = C("idle", "No game running", Color.FromArgb(40, 50, 120));
-        team1 = C("team1", "Team colour: CT / blue side / Radiant", Color.FromArgb(40, 110, 255));
-        team2 = C("team2", "Team colour: T / red side / Dire", Color.FromArgb(255, 120, 0));
+        team1 = C("team1", "CT / blue / Radiant", Color.FromArgb(40, 110, 255));
+        team2 = C("team2", "T / red / Dire", Color.FromArgb(255, 120, 0));
         flash = B("flash", "Flash white when blinded", true);
         bomb = B("bomb", "Bomb fuse (CS2)", true);
         kills = B("kills", "Flash on kills", true);

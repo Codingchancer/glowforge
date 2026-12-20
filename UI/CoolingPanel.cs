@@ -12,7 +12,8 @@ sealed class CoolingPanel : Panel
     readonly Label status = new() { AutoSize = false, Dock = DockStyle.Top, Height = 40, Tag = "dim" };
     readonly PillButton adminBtn = new("Restart as administrator") { Dock = DockStyle.Left };
     readonly Label temps = new() { AutoSize = false, Dock = DockStyle.Top, Height = 22, Tag = "dim", Padding = new Padding(4, 0, 0, 0) };
-    readonly FlowLayoutPanel cards = new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(0, 10, 0, 0) };
+    // sits in the themed ScrollPanel, which needs the content to set its own height
+    readonly FlowLayoutPanel cards = new() { BackColor = Theme.Bg, Padding = new Padding(0, 10, 0, 0) };
     readonly RowList curveList = new(48, "Shared curves") { Checkable = false, Empty = "No shared curves yet. A shared curve can drive several fans, or mix the CPU and GPU." };
     readonly System.Windows.Forms.Timer tick = new() { Interval = 1000 };
     readonly List<Card> built = new();
@@ -43,7 +44,12 @@ sealed class CoolingPanel : Panel
         top.Controls.Add(card);
         status.Visible = FanService.IsAdmin;
 
-        Controls.Add(cards);
+        cards.Layout += (_, _) =>
+        {
+            int h = cards.GetPreferredSize(new Size(cards.Width, 0)).Height;
+            if (cards.Height != h) cards.Height = h;
+        };
+        Controls.Add(new ScrollPanel(cards) { Dock = DockStyle.Fill });
         Controls.Add(BuildCurves());
         Controls.Add(temps);
         Controls.Add(top);

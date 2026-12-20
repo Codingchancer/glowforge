@@ -26,12 +26,39 @@ sealed class ParamPanel : Panel
         if (fx == null || fx.Params.Count == 0)
             stack.Controls.Add(new Label { Text = fx == null ? "Pick a layer to change its settings." : "This effect has no settings.", Height = 30, ForeColor = Theme.Dim });
         else
+        {
+            if (fx.UsesGame) stack.Controls.Add(GameHint());
             foreach (var p in fx.Params) stack.Controls.Add(Editor(p));
+        }
         stack.ResumeLayout();
         scroll.Offset = 0;
     }
 
     static Padding Gap => new(0, 6, 0, 2);
+
+    // Raised by the button on game effects; MainForm writes the CS2/Dota 2 config files.
+    public event Action SetUpGames;
+
+    // CS2 and Dota 2 only send events once their config file exists, so say so where the effect is set up.
+    Control GameHint()
+    {
+        bool ready = GameInput.GamesSetUp;
+        var box = new Panel { Height = ready ? 64 : 82, Margin = Gap, BackColor = Theme.Panel };
+        var btn = new FlatBtn(ready ? "Set up games again" : "Set up CS2 and Dota 2", () => SetUpGames?.Invoke(), ready ? BtnKind.Normal : BtnKind.Primary, "\uE7FC") { Dock = DockStyle.Bottom };
+        btn.Fit();
+        var row = new Panel { Dock = DockStyle.Bottom, Height = 30, BackColor = Theme.Panel };
+        btn.Dock = DockStyle.Left;
+        row.Controls.Add(btn);
+        box.Controls.Add(new Label
+        {
+            Text = ready
+                ? "CS2 and Dota 2 are set up. League works on its own."
+                : "CS2 and Dota 2 need a small settings file before they send events. League works on its own.",
+            Dock = DockStyle.Fill, ForeColor = Theme.Dim, UseMnemonic = false,
+        });
+        box.Controls.Add(row);
+        return box;
+    }
 
     Control Editor(Param p)
     {

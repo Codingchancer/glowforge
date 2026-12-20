@@ -20,9 +20,8 @@ This file is the complete state as of **20 Dec 2026, late evening** (last commit
 - GlowForge is running the latest build **without admin** (fan cards only show with admin; it gets admin from the startup task at the next logon).
 - **Session of 20 Dec 2026, in order:** Phases 3–6 built and committed; a code review of everything since `986bc18` found 4 real bugs, all fixed in `7ead5e3` (screen grab held a lock during AcquireNextFrame; OpenRGB server kept serving clients after being turned off; partial OpenRGB updates applied brightness twice; temperature rules got no sensor data without admin). Then fantest passed and three fans were calibrated (item 1 above); the fan card now says "Never stops" for a fan that still turns at 0% (`c7377bf`).
 - **Open small items for the next session:**
-  - Cooling page (admin view): the fan-card area shows an unthemed light-grey Windows scrollbar between the cards and the curve library. `UI/CoolingPanel.cs` line ~15 uses a plain `FlowLayoutPanel` with `AutoScroll`; move it into the themed `ScrollPanel` (`UI/Widgets.cs`) like the other pages. Check with a screenshot as admin.
-  - Game Events effect: point users to Settings › "Set up CS2 and Dota 2" from the effect (UI review leftover).
-  - Calibration "never stops" text is not yet screenshot-checked (needs the admin view).
+  - Fixed 20 Dec 2026: the Cooling fan cards now sit in the themed `ScrollPanel` (the flow panel sizes its own height on Layout); the Game Events settings start with a hint and a "Set up CS2 and Dota 2" button (`ParamPanel.GameHint`, `MainForm.SetUpGames`); team colour labels shortened so they aren't cut off. Non-admin views checked by screenshot.
+  - Still to check with a screenshot **as admin** (ask the user): the Cooling fan cards in the new scroller, and the calibration "Never stops" text.
 - **Automating the admin window:** pressing buttons in the elevated GlowForge via UIA/MSAA from an elevated script did not work (the Calibrate dialogs never opened). Calibration was done by the user clicking. `tools/fantest.ps1` itself works fine through `Start-Process powershell -Verb RunAs` (one UAC prompt); give it a copy of the bin folder as `-Dir`.
 - The GPU RGB chip still doesn't answer. **Next step:** the user shuts the PC down with the power off for ~10 s, then run `--probe --gpu-scan` (section 7, item 1).
 
@@ -285,9 +284,9 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 1. **The GPU RGB chip isn't answering.** After several force-kills, NVAPI returned -1 on every read and write. A full shutdown with the power off for ~10 s should reset it. Checked on 20 Dec 2026: still -1 on every port, but the PC hadn't been powered off since 19 Dec. Run `--probe --gpu-scan` and confirm before you touch `GigabyteGpu.cs`.
 2. **The fan guard doesn't cover a hung GlowForge** (alive but not responding): the fans stay at their last software speed until it ends. A heartbeat to the guard would fix it, but must not fight a copy that recovers.
 3. **Still to do from Phase 0:** the A/B benchmark against SignalRGB, the 24–72 h memory run and in-game 1% lows.
-4. **There is no fan calibration** (each fan's real start and stall speed).
+4. ~~There is no fan calibration~~ Done in Phase 2 and run on the real fans (see the top of this file).
 5. **UI review leftovers: fixed in Phase 1 (20 Dec 2026).** Themed scroller (`ScrollPanel`) in Effect settings, short device names (`RgbDevice.DisplayName`) with the full name in a tooltip, themed `Picker`/`FlatBtn`/`Field`/`Check`/`RowList` instead of native controls, Delete in rose and set apart, a composited page switch (no flash), canvas labels that never overlap. Checked by hand: Tab order (sidebar, profile bar, devices, canvas, layers, player bar), the Settings and tray menus, and all four hotkeys.
-6. **Not built yet:** a Monitoring page, automation rules, game integrations, a REST API and an installer.
+6. **Not built yet:** an installer. (Monitoring, automation, game integrations and the REST API were built in Phases 2–5.)
 7. **Phase 1 follow-ups:** snapping and Ctrl+Y redo on the canvas; zones are global (not per profile); a box pick can't remove single LEDs (Ctrl-drag only adds); Identify while lighting is paused only shows a status note; the canvas has no zoom for very dense keyboards.
 8. **Testing tip:** a click sent through accessibility (computer-use `app_click`) that throws never reaches `Application.ThreadException`, so it shows no crash dialog. If a page looks half-drawn after such a click, look for an exception in that page's `VisibleChanged`/`OnLayout`.
 9. **Engine upgrades from the research:**
