@@ -38,6 +38,9 @@ sealed class CanvasView : Control
         Invalidate();
     }
 
+    // what the paint code needs from one device, copied so drawing never holds up the light engine
+    readonly record struct Shot(RgbDevice Dev, string Name, bool Enabled, RectangleF Rect, PointF[] Pos, Color[] Cols);
+
     PointF ToCanvas(Point p) => new((p.X - area.X) / scale, (p.Y - area.Y) / scale);
 
     RectangleF ToScreen(DeviceLayout l) => new(area.X + l.X * scale, area.Y + l.Y * scale, l.W * scale, l.H * scale);
@@ -64,36 +67,37 @@ sealed class CanvasView : Control
         using var offBrush = new SolidBrush(Color.FromArgb(90, 120, 120, 130));
         using var font = new Font("Segoe UI", 8f);
 
+        List<Shot> shots;
         lock (eng.Sync)
+            shots = eng.Devices.Select(d => new Shot(d, d.Name, d.Layout.Enabled, ToScreen(d.Layout), (PointF[])d.CanvasPos.Clone(), (Color[])d.Shown.Clone())).ToList();
+        foreach (var d in shots)
         {
-            foreach (var d in eng.Devices)
-            {
-                var r = ToScreen(d.Layout);
-                bool sel = d == Selected;
-                g.DrawRectangle(sel ? selPen : outline, r.X, r.Y, r.Width, r.Height);
-                using (var fmt = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                    g.DrawString(d.Name + (d.Layout.Enabled ? "" : " (off)"), font, d.Layout.Enabled ? labelBrush : offBrush,
-                        new RectangleF(r.X, r.Y - 15, Math.Max(r.Width, 40), 15), fmt);
+            var r = d.Rect;
+            bool sel = d.Dev == Selected;
+            g.DrawRectangle(sel ? selPen : outline, r.X, r.Y, r.Width, r.Height);
+            using (var fmt = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString(d.Name + (d.Enabled ? "" : " (off)"), font, d.Enabled ? labelBrush : offBrush,
+                    new RectangleF(r.X, r.Y - 15, Math.Max(r.Width, 40), 15), fmt);
 
-                float ledR = Math.Clamp(scale * 1.3f, 2.5f, 9f);
-                if (d.LedCount > 0)
-                {
-                    float minDim = Math.Min(r.Width, r.Height);
-                    ledR = Math.Min(ledR, Math.Max(2f, minDim / 2.2f));
-                }
-                for (int i = 0; i < d.LedCount; i++)
-                {
-                    var p = d.CanvasPos[i];
-                    float x = area.X + p.X * scale, y = area.Y + p.Y * scale;
-                    using var b = new SolidBrush(d.Layout.Enabled ? d.Shown[i] : Color.FromArgb(40, 40, 48));
-                    g.FillEllipse(b, x - ledR, y - ledR, ledR * 2, ledR * 2);
-                    g.DrawEllipse(ledEdge, x - ledR, y - ledR, ledR * 2, ledR * 2);
-                }
-                if (sel)
-                {
-                    using var hb = new SolidBrush(Theme.Accent);
-                    g.FillRectangle(hb, r.Right - 5, r.Bottom - 5, 10, 10);
-                }
+            float ledR = Math.Clamp(scale * 1.3f, 2.5f, 9f);
+            int leds = Math.Min(d.Pos.Length, d.Cols.Length);
+            if (leds > 0)
+            {
+                float minDim = Math.Min(r.Width, r.Height);
+                ledR = Math.Min(ledR, Math.Max(2f, minDim / 2.2f));
+            }
+            for (int i = 0; i < leds; i++)
+            {
+                var p = d.Pos[i];
+                float x = area.X + p.X * scale, y = area.Y + p.Y * scale;
+                using var b = new SolidBrush(d.Enabled ? d.Cols[i] : Color.FromArgb(40, 40, 48));
+                g.FillEllipse(b, x - ledR, y - ledR, ledR * 2, ledR * 2);
+                g.DrawEllipse(ledEdge, x - ledR, y - ledR, ledR * 2, ledR * 2);
+            }
+            if (sel)
+            {
+                using var hb = new SolidBrush(Theme.Accent);
+                g.FillRectangle(hb, r.Right - 5, r.Bottom - 5, 10, 10);
             }
         }
     }
@@ -149,6 +153,7 @@ sealed class CanvasView : Control
                 l.H = Math.Clamp(p.Y - l.Y, 2, LightEngine.CH);
             }
         }
+        eng.Touch();
         Invalidate();
     }
 

@@ -38,6 +38,8 @@ public abstract class Effect
     public virtual bool UsesScreen => false;
     public virtual bool UsesKeys => false;
     public virtual bool UsesSensors => false;
+    // true while the next frame would look the same as this one (unless a setting, key or sensor changes)
+    public virtual bool Still => false;
     public readonly List<Param> Params = new();
 
     protected FloatParam F(string key, string label, float min, float max, float val)
@@ -80,6 +82,7 @@ sealed class SolidFx : Effect
 {
     public override string Id => "solid";
     public override string Name => "Solid Color";
+    public override bool Still => true;
     readonly ColorParam col;
     public SolidFx() { col = C("color", "Color", Color.FromArgb(120, 60, 255)); }
     public override void Render(Canvas c, Ctx k) => c.Fill(Rgba.From(col.Value));
@@ -89,6 +92,7 @@ sealed class RainbowWaveFx : Effect
 {
     public override string Id => "rainbow";
     public override string Name => "Rainbow Wave";
+    public override bool Still => speed.Value == 0;
     readonly FloatParam speed, size, angle, sat;
     public RainbowWaveFx()
     {
@@ -111,6 +115,7 @@ sealed class SpiralFx : Effect
 {
     public override string Id => "spiral";
     public override string Name => "Spiral Rainbow";
+    public override bool Still => speed.Value == 0;
     readonly FloatParam speed, twist, cx, cy;
     public SpiralFx()
     {
@@ -137,6 +142,7 @@ sealed class GradientFx : Effect
 {
     public override string Id => "gradient";
     public override string Name => "Gradient";
+    public override bool Still => speed.Value == 0;
     readonly ColorParam a, b;
     readonly FloatParam angle, speed, size;
     public GradientFx()
@@ -206,6 +212,7 @@ sealed class PlasmaFx : Effect
 {
     public override string Id => "plasma";
     public override string Name => "Plasma";
+    public override bool Still => speed.Value == 0;
     readonly FloatParam speed, scale, hueShift;
     public PlasmaFx()
     {
@@ -231,6 +238,7 @@ sealed class AuroraFx : Effect
 {
     public override string Id => "aurora";
     public override string Name => "Aurora";
+    public override bool Still => speed.Value == 0;
     readonly FloatParam speed, hueShift, glow;
     public AuroraFx()
     {
@@ -593,6 +601,7 @@ sealed class RippleFx : Effect
 {
     public override string Id => "ripple";
     public override string Name => "Key Ripple";
+    public override bool Still => rings.Count == 0;
     public override string Category => "Reactive";
     public override bool UsesKeys => true;
     readonly ColorParam col;
@@ -643,6 +652,7 @@ sealed class KeyGlowFx : Effect
 {
     public override string Id => "keyglow";
     public override string Name => "Key Glow";
+    public override bool Still => spots.Count == 0;
     public override string Category => "Reactive";
     public override bool UsesKeys => true;
     readonly ColorParam col;
@@ -684,12 +694,13 @@ sealed class SystemFx : Effect
 {
     public override string Id => "system";
     public override string Name => "System Monitor";
+    public override bool Still => MathF.Abs(target - shown) < 0.002f;   // sensors are read once a second
     public override string Category => "System";
     public override bool UsesSensors => true;
     readonly ChoiceParam source, style;
     readonly ColorParam low, high;
     readonly FloatParam tmin, tmax;
-    float shown;
+    float shown, target;
     public SystemFx()
     {
         source = Ch("source", "Show", 0, "CPU load", "GPU load", "GPU temperature");
@@ -707,7 +718,7 @@ sealed class SystemFx : Effect
             1 => k.Sys.GpuLoad,
             _ => (k.Sys.GpuTemp - tmin.Value) / MathF.Max(1, tmax.Value - tmin.Value),
         };
-        v = Math.Clamp(v, 0, 1);
+        target = v = Math.Clamp(v, 0, 1);
         shown += (v - shown) * MathF.Min(1, k.Dt * 3);
         var col = Rgba.Lerp(Rgba.From(low.Value), Rgba.From(high.Value), shown);
         if (style.Index == 0) { c.Fill(col); return; }

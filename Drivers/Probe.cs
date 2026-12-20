@@ -40,7 +40,33 @@ static class Probe
         catch (Exception ex) { sb.AppendLine("NVAPI error: " + ex.Message); }
 
         if (args.Contains("--gpu-scan")) GpuScan(sb);
+        if (args.Contains("--fans")) Fans(sb);
         File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "probe.txt"), sb.ToString());
+    }
+
+    // Fan headers with speed and raw control registers (needs admin). Only reads; can run next to GlowForge.
+    static void Fans(StringBuilder sb)
+    {
+        try
+        {
+            var pc = new LibreHardwareMonitor.Hardware.Computer { IsMotherboardEnabled = true };
+            pc.Open();
+            foreach (var h in Engine.FanService.All(pc.Hardware))
+            {
+                h.Update();
+                foreach (var s in h.Sensors)
+                    if (s.SensorType is LibreHardwareMonitor.Hardware.SensorType.Fan or LibreHardwareMonitor.Hardware.SensorType.Control)
+                        sb.AppendLine($"{s.SensorType} {s.Index} \"{s.Name}\": {s.Value:0.0}");
+                if (Engine.FanGuard.ChipOf(h) is not { } chip) continue;
+                var read = chip.GetType().GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+                    .FirstOrDefault(m => m.Name == "ReadByte" && m.GetParameters().Length == 2);
+                if (read == null) continue;
+                foreach (byte reg in new byte[] { 0x13, 0x15, 0x16, 0x17, 0x7F, 0xA7, 0x63, 0x6B, 0x73, 0x7B, 0xA3 })
+                    sb.AppendLine($"reg {reg:X2} = {read.Invoke(chip, new object[] { reg, false }):X2}");
+            }
+            pc.Close();
+        }
+        catch (Exception ex) { sb.AppendLine("fans error: " + ex.Message); }
     }
 
     // Finds which NVAPI I2C setting reaches the RGB chip at 0x71. Reads first; the 0xAB handshake

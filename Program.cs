@@ -6,6 +6,12 @@ static class Program
     static void Main(string[] args)
     {
         if (args.Contains("--probe")) { Drivers.Probe.Run(args); return; }
+        int guard = Array.FindIndex(args, a => a is "--fan-guard" or "--fan-guard-launch");
+        if (guard >= 0 && guard + 1 < args.Length && int.TryParse(args[guard + 1], out int pid))
+        {
+            if (args[guard] == "--fan-guard") Engine.FanGuard.Guard(pid); else Engine.FanGuard.Launch(args[guard + 1]);
+            return;
+        }
         if (args.Contains("--exit")) { UI.MainForm.AskRunningCopyToExit(); return; }
         using var mutex = new Mutex(true, "GlowForge_SingleInstance", out bool first);
         // "Restart as administrator": the old copy is still closing, so wait for it instead of quitting

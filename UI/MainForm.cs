@@ -47,6 +47,8 @@ sealed class MainForm : Form
     Profile manualProfile;
     bool autoSwitched;
     int slowTicks;
+    (int, bool, bool) painted;
+    readonly SelfUsage usage = new();
 
     public MainForm(bool startMinimized)
     {
@@ -88,7 +90,14 @@ sealed class MainForm : Form
 
         frameTimer.Tick += (_, _) =>
         {
-            if (!Visible || WindowState == FormWindowState.Minimized) return;
+            bool seen = Visible && WindowState != FormWindowState.Minimized;
+            if (seen && !eng.PreviewVisible) { eng.PreviewVisible = true; eng.Touch(); }
+            eng.PreviewVisible = seen;
+            if (!seen) return;
+            // repaint only when the colours changed since the last time
+            var now = (eng.FrameVersion, lightingPage.Visible, eng.Paused);
+            if (now == painted) return;
+            painted = now;
             if (lightingPage.Visible) view.RefreshFrame();
             ledStrip.RefreshFrame();
         };
@@ -143,6 +152,7 @@ sealed class MainForm : Form
         pauseBox.CheckedChanged += (_, _) =>
         {
             eng.Paused = pauseBox.Checked;
+            eng.Touch();
             playBtn.Glyph = pauseBox.Checked ? "\uE768" : "\uE769";
         };
         appsBox.TextChanged += (_, _) => { if (updatingUi) return; lock (eng.Sync) eng.Active.Apps = appsBox.Text; MarkDirty(); };
@@ -420,7 +430,7 @@ sealed class MainForm : Form
             eng.Reconnect();
         };
         var test = new ToolStripMenuItem("Test ARGB headers (D_LED1 red, D_LED2 blue)") { CheckOnClick = true };
-        test.Click += (_, _) => eng.TestHeaders = test.Checked;
+        test.Click += (_, _) => { eng.TestHeaders = test.Checked; eng.Touch(); };
         m.Opening += (_, _) => test.Checked = eng.TestHeaders;
         var useOrgb = new ToolStripMenuItem("Also use OpenRGB (for other devices)") { CheckOnClick = true };
         useOrgb.Click += (_, _) => { cfg.UseOpenRgb = useOrgb.Checked; MarkDirty(); eng.Reconnect(); };
@@ -493,6 +503,7 @@ sealed class MainForm : Form
     void SetProfile(Profile p, bool manual)
     {
         lock (eng.Sync) eng.Active = p;
+        eng.Touch();
         if (manual)
         {
             manualProfile = p;
@@ -697,9 +708,10 @@ sealed class MainForm : Form
     void SlowTick()
     {
         status.Text = eng.Paused ? "Paused. The lights are off until you press play."
-            : $"{eng.Fps:0} FPS · {eng.Status}{(autoSwitched ? " · switched automatically for a running app" : "")}";
+            : $"{(eng.Idle ? "Colours not changing" : $"{eng.Fps:0} FPS")} · {eng.Status}{(autoSwitched ? " · switched automatically for a running app" : "")}";
         if (eng.TestHeaders) status.Text = eng.TestInfo + "    Untick Settings > Test ARGB headers to stop.";
-        var tip = eng.Paused ? "" : eng.TestHeaders ? status.Text : eng.LedReport;
+        if (slowTicks % 8 == 0) usage.Update();
+        var tip = (eng.Paused ? "" : eng.TestHeaders ? status.Text : eng.LedReport) + "\nGlowForge uses " + usage.Text;
         if (tip != statusTipText) { statusTipText = tip; statusTip.SetToolTip(status, tip); }
 
         if (eng.NeedsKeys && !KeyHook.Installed) KeyHook.Install();
@@ -722,7 +734,7 @@ sealed class MainForm : Form
         }
     }
 
-    void MarkDirty() { saveTimer.Stop(); saveTimer.Start(); }
+    void MarkDirty() { eng.Touch(); saveTimer.Stop(); saveTimer.Start(); }
 
     // Lights off while the PC sleeps; on wake, find and set up every device again,
     // because controllers can come back from sleep running their own built-in effect.
@@ -788,7 +800,8 @@ sealed class MainForm : Form
 
     public static void AskRunningCopyToExit()
     {
-        var procs = Process.GetProcessesByName("GlowForge").Where(p => p.Id != Environment.ProcessId).ToList();
+        // the fan guard ends by itself right after GlowForge does, but it must be gone too before a rebuild
+        var procs = Process.GetProcessesByName("GlowForge").Concat(Process.GetProcessesByName(FanGuard.ProcessName)).Where(p => p.Id != Environment.ProcessId).ToList();
         var pids = procs.Select(p => (uint)p.Id).ToHashSet();
         // every top-level window of a running GlowForge, hidden ones too (it lives in the tray)
         EnumWindows((hwnd, _) =>
@@ -797,7 +810,8 @@ sealed class MainForm : Form
             if (pids.Contains(pid)) PostMessage(hwnd, ExitMsg, IntPtr.Zero, IntPtr.Zero);
             return true;
         }, IntPtr.Zero);
-        foreach (var p in procs) { try { p.WaitForExit(15000); } catch { } }
+        // an admin copy can't be waited on from a normal one, so look for the process ids instead
+        for (int i = 0; i < 150 && Process.GetProcesses().Any(p => pids.Contains((uint)p.Id)); i++) Thread.Sleep(100);
     }
 
     protected override void OnHandleCreated(EventArgs e)

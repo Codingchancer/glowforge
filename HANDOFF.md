@@ -69,6 +69,8 @@ bin\Release\net10.0-windows10.0.22621.0\GlowForge.exe
 | `--elevated-restart` | Used by "Restart as administrator". Waits up to 10 s for the old copy to release the single-instance mutex. |
 | `--probe` | Read-only and safe. Lists HID devices and the GPU's PCI IDs in `probe.txt`. |
 | `--probe --gpu` | Also tests the GPU RGB handshake. |
+| `--probe --fans` | Needs admin. Read-only: fan speeds and the fan chip's raw control registers. |
+| `--fan-guard`, `--fan-guard-launch` | Internal: used by `GlowForgeFanGuard.exe` (see fan control). |
 | `--probe --gpu-scan` | Reads 0x71 on I2C ports 0–3, and sends the 0xAB handshake only where a read worked (never 0xAA). |
 
 **Files and fallback:**
@@ -113,7 +115,20 @@ Confirmed on the real hardware: the board, both ARGB headers, the keyboard and k
 
 - The board + fans rate needs the real LED counts, 48 + 8, set in Settings → ARGB LED counts.
 - The IT5702 takes ~4 ms per 64-byte packet and fits 19 LEDs per packet. SignalRGB sends the same packets.
-- One sender thread per driver.
+- One sender thread per driver. It sends only when the colours changed.
+- Frames are paced by a high-resolution waitable timer (`FrameClock`), not `timeBeginPeriod`.
+- **Idle mode:** when every layer reports `Effect.Still`, the engine drops to 4 frames/s. Anything that changes what the user sees must call `eng.Touch()` (`MarkDirty` already does) so it shows at once. A new effect that can stand still should override `Still`.
+- The window repaints only when `FrameVersion` changed.
+
+**Phase 0 numbers** (20 Dec 2026, 30 s each, % of the whole CPU, 16 threads):
+
+| Scenario | CPU before | CPU after | Private MB before → after | Keyboard updates/s before → after |
+|---|---|---|---|---|
+| Tray, static colour | 0.081 | 0.029 | 22 → 22 | 0 → 0 |
+| Tray, rainbow + ripple | 0.270 | 0.208 | 31 → 28 | 59 → 60 |
+| Window open, static colour | 0.807 | 0.042 | 59 → 23 | 0 → 0 |
+| Window open, rainbow + ripple | 0.836 | 0.921 | 64 → 68 | 43 → 60 |
+
 - The lights go off on sleep, and every device is set up again on wake.
 - A device that keeps failing is reported and rescanned.
 - Pause really pauses.
@@ -141,6 +156,11 @@ All headers start on **BIOS curve**, and the user hasn't set any custom modes ye
 - Curves only lower the speed after a 3 °C drop.
 - Any LHM error hands every fan back to the BIOS and stops control.
 - The BIOS gets the fans back on exit, logoff and shutdown, unhandled exceptions (`EmergencyStop`) and sleep. Settings are re-applied after wake.
+- **Fan guard:** if GlowForge is hard-killed, `GlowForgeFanGuard.exe` gives the fans back to the BIOS (0.2–0.3 s in tests).
+  - It only runs while GlowForge controls at least one header.
+  - LHM can only restore registers saved in its own process, so the saved values are kept in `fans.restore.json` next to the exe (found by reflection in LHM 0.9.6; check `FanGuard.cs` when updating LHM).
+  - If the guard is killed too, the next GlowForge start as admin restores them.
+  - Tested on the real chip: kill by name, kill process tree, clean exit, both killed. It doesn't cover GlowForge hanging without ending.
 - Control is refused while SignalRGB (or its service), FanControl, Gigabyte Control Center or SIV is running.
 - Discovery retries every 10 s while it finds nothing.
 
@@ -181,7 +201,10 @@ Engine/
   Devices.cs            RgbDevice + layout (position, rotation, shape), LED positions
   Profiles.cs           Layer, Profile (auto-switch per app), AppConfig (glowforge.json; Fans = dictionary of FanSetting)
   Inputs.cs             audio (WASAPI loopback + FFT), screen capture (GDI StretchBlt), NVML sensors, keyboard hook
-  LightEngine.cs        render loop (timeBeginPeriod + Sleep), layers + blend modes, a sender thread per driver, Sleep/Wake, DeviceFailed rescan
+  LightEngine.cs        render loop with idle mode, layers + blend modes, a sender thread per driver, Sleep/Wake, DeviceFailed rescan
+  FrameClock.cs         frame pacing (high-resolution waitable timer) and idle wait
+  SelfUsage.cs          GlowForge's own CPU and memory, shown in the status tooltip
+  FanGuard.cs           second process that restores the BIOS fan registers after a hard kill
   Fans.cs               FanService: LHM Computer, header discovery, modes, safety layer, fans.log
 Drivers/
   Driver.cs             IRgbDriver: Detect, bool Send (throws IOException on device failure), Flush
@@ -210,8 +233,8 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 
 ## 7. Open problems and known gaps
 
-1. **The GPU RGB chip isn't answering.** After several force-kills, NVAPI returned -1 on every read and write. A full shutdown with the power off for ~10 s should reset it, but **it has not been checked since**. Run `--probe --gpu-scan` and confirm before you touch `GigabyteGpu.cs`.
-2. **There is no fan watchdog.** If GlowForge is hard-killed, the fans stay at their last software speed until reboot. This is the top safety item.
+1. **The GPU RGB chip isn't answering.** After several force-kills, NVAPI returned -1 on every read and write. A full shutdown with the power off for ~10 s should reset it. Checked on 20 Dec 2026: still -1 on every port, but the PC hadn't been powered off since 19 Dec. Run `--probe --gpu-scan` and confirm before you touch `GigabyteGpu.cs`.
+2. **Still to do from Phase 0:** the A/B benchmark against SignalRGB, the 24–72 h memory run and in-game 1% lows.
 3. **There is no fan calibration** (each fan's real start and stall speed).
 4. **Leftovers from the UI review:**
    - The Effect settings card clips its last slider and uses the light Windows scrollbar.
@@ -223,20 +246,15 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
    Not checked after the redesign: keyboard focus order, the Settings menu, the tray and the hotkeys.
 5. **Not built yet:** an Effects card-grid page, a Devices page, an LED-level layout editor, a Monitoring page, automation rules, game integrations, a REST API and an installer.
 6. **Engine upgrades from the research:**
-   - `LightEngine.cs` uses `timeBeginPeriod(1)` + `Sleep`. Move it to a high-resolution waitable timer.
    - Screen capture uses GDI `StretchBlt`. Move it to Windows.Graphics.Capture with GPU downscaling.
    - Key effects use `WH_KEYBOARD_LL`. Consider Raw Input.
-   - Devices are re-sent even when their colours didn't change. Send only on change, so a static colour costs ~0% CPU.
 
 ---
 
 ## 8. Roadmap (from `reports/SignalRGB deep dive for GlowForge.md`)
 
-- **Phase 0, measure and harden:**
+- **Phase 0, measure and harden** (the watchdog, change-only sending and frame pacing are done):
   - An A/B benchmark against SignalRGB on this PC: idle CPU, RAM over 24–72 h, 1% lows in games, HID packets per second.
-  - The fan watchdog.
-  - Change-only sending.
-  - Waitable-timer frame pacing.
 - **Phase 1, UI shell:**
   - An Effects grid with live mini-previews.
   - A Devices page.
@@ -276,9 +294,9 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 
 ## 9. Starter prompts for the new account
 
-Phase 0:
+Phase 1:
 
-> Read HANDOFF.md and `reports/SignalRGB deep dive for GlowForge.md`. Do Phase 0: add the fan watchdog, change-only sending and waitable-timer frame pacing to GlowForge without changing the lighting protocols. Measure idle CPU, RAM and update rates before and after. Close GlowForge with --exit yourself, build it, run it, and show me screenshots and the numbers.
+> Read HANDOFF.md and `reports/SignalRGB deep dive for GlowForge.md`. Do Phase 1 one page at a time, starting with the review leftovers in section 7. Use the frontend-design skill, and run /ui-design-review:review on the result.
 
 UI work (any phase):
 

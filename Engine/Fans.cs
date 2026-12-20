@@ -48,6 +48,8 @@ public sealed class FanService : IDisposable
     Thread thread;
     volatile bool run = true, suspended;
     long nextApply;
+    object chip;                             // LHM's fan chip object, for the fan guard
+    volatile bool guarded;
 
     public volatile string Status = "Starting…";
     public volatile bool Ready;              // fans found and control allowed
@@ -81,12 +83,14 @@ public sealed class FanService : IDisposable
     void Loop()
     {
         if (!IsAdmin) { Status = "Fan control needs administrator rights."; return; }
+        FanGuard.WaitForPrevious();
         try
         {
             lock (hw)
             {
                 computer = new Computer { IsMotherboardEnabled = true, IsCpuEnabled = true, IsGpuEnabled = true };
                 computer.Open();
+                if (FanGuard.RestoreLeftover(computer) is { } note) Log(note);
             }
         }
         catch (Exception ex) { Status = "Couldn't open the hardware: " + ex.Message; Log(ex.ToString()); return; }
@@ -117,6 +121,7 @@ public sealed class FanService : IDisposable
 
     void Discover()
     {
+        chip = null;
         var list = new List<FanHeader>();
         var log = new System.Text.StringBuilder();
         try { log.AppendLine($"PawnIO installed {LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled}, version {LibreHardwareMonitor.PawnIo.PawnIo.Version}"); }
@@ -129,6 +134,7 @@ public sealed class FanService : IDisposable
                 log.AppendLine($"{h.HardwareType} \"{h.Name}\": {h.Sensors.Count(s => s.SensorType == SensorType.Fan)} fans, {h.Sensors.Count(s => s.SensorType == SensorType.Control)} controls, {h.Sensors.Count(s => s.SensorType == SensorType.Temperature)} temps");
                 // only the motherboard's Super I/O chip: GPU fan control is experimental, left alone on purpose
                 if (h.HardwareType != HardwareType.SuperIO) continue;
+                chip ??= FanGuard.ChipOf(h);
                 var fans = h.Sensors.Where(s => s.SensorType == SensorType.Fan).ToList();
                 foreach (var c in h.Sensors.Where(s => s.SensorType == SensorType.Control && s.Control != null))
                     list.Add(new FanHeader
@@ -142,18 +148,19 @@ public sealed class FanService : IDisposable
         }
         Headers = list.ToArray();
         foreach (var f in list) log.AppendLine($"  header {f.Name} ({f.Id}) rpm sensor {(f.Fan != null ? f.Fan.Name : "none")}");
+        if (list.Count > 0 && chip == null) log.AppendLine("fan guard not available for this chip");
         Log(log.ToString());
         if (list.Count == 0) Status = "No controllable fan headers found (is PawnIO installed and running?).";
         else Status = $"{list.Count} fan headers found.";
     }
 
     // fans.log next to the exe: what was found, and any error (the window of an admin app can't be inspected from outside)
-    static void Log(string text)
+    internal static void Log(string text)
     {
         try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "fans.log"), $"[{DateTime.Now:HH:mm:ss}] {text}{Environment.NewLine}"); } catch { }
     }
 
-    static IEnumerable<IHardware> All(IEnumerable<IHardware> hs)
+    internal static IEnumerable<IHardware> All(IEnumerable<IHardware> hs)
     {
         foreach (var h in hs)
         {
@@ -208,7 +215,10 @@ public sealed class FanService : IDisposable
         var byKey = temps.GroupBy(t => t.Key).ToDictionary(t => t.Key, t => t.First().Value);
         lock (hw)
             foreach (var f in Headers) Apply(f, byKey, now);
-        Status = $"{Headers.Length} fan headers · {Headers.Count(h => h.Software)} controlled by GlowForge";
+        // somebody ended the guard: start it again
+        if (Headers.Any(h => h.Software) && !FanGuard.Running) guarded = chip != null && FanGuard.Ensure();
+        Status = $"{Headers.Length} fan headers · {Headers.Count(h => h.Software)} controlled by GlowForge"
+            + (Headers.Any(h => h.Software) && !guarded ? " · ⚠ the fan guard isn't running" : "");
     }
 
     void Apply(FanHeader f, Dictionary<string, float> temps, long now)
@@ -248,7 +258,7 @@ public sealed class FanService : IDisposable
                 break;
             }
             default:
-                if (f.Software) { f.Control.Control.SetDefault(); f.Software = false; }
+                if (f.Software) { f.Control.Control.SetDefault(); f.Software = false; FanGuard.Save(chip); }
                 f.LastPct = -1;
                 f.Note = "BIOS curve";
                 break;
@@ -260,7 +270,12 @@ public sealed class FanService : IDisposable
         var ctl = f.Control.Control;
         // re-send when the value changed, or when something (sleep, BIOS) took the header back from us
         if (!f.Software || ctl.ControlMode != ControlMode.Software || Math.Abs(f.LastPct - pct) >= 1)
+        {
+            // the guard must be on duty before the BIOS loses this fan
+            if (!f.Software) guarded = chip != null && FanGuard.Ensure();
             ctl.SetSoftware(pct);
+            if (!f.Software) guarded &= FanGuard.Save(chip);
+        }
         f.Software = true;
         f.LastPct = pct;
     }
@@ -342,6 +357,8 @@ public sealed class FanService : IDisposable
                 f.Software = false;
                 f.LastPct = -1;
             }
+            if (!FanGuard.RestoreChip(chip)) Log("the fan chip didn't accept the BIOS values");
+            FanGuard.Save(chip);   // deletes the restore file when everything is back; otherwise the guard tries again
         }
         finally { if (got) Monitor.Exit(hw); }
     }

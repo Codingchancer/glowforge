@@ -20,6 +20,21 @@ public sealed class LightEngine : IDisposable
     public float Fps;
     public bool NeedsKeys { get; private set; }
     public event Action DevicesChanged;
+    // goes up whenever the preview or an LED colour changes, so the window only repaints when there's something new
+    public volatile int FrameVersion;
+    // set by the window: while paused, frames are only rendered if someone can see the preview
+    public volatile bool PreviewVisible;
+    // true while nothing on the canvas is moving and the engine has slowed down to IdleMs
+    public volatile bool Idle;
+    const int IdleMs = 250;
+    const int StillFrames = 10;   // full-rate frames after the last movement, so throttled devices get the final colour
+
+    readonly FrameClock clock = new();
+    volatile bool touched = true;
+    uint[] lastOut = Array.Empty<uint>();
+
+    // Something the user sees was changed (a setting, layout, profile, key press): render it now, even when idle.
+    public void Touch() { touched = true; clock.Wake(); }
 
     readonly Canvas result = new(CW, CH), scratch = new(CW, CH);
     readonly Rgba[] preview = new Rgba[CW * CH];
@@ -39,18 +54,15 @@ public sealed class LightEngine : IDisposable
         UseDemo();
     }
 
-    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
-    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
-
     public void Start()
     {
-        timeBeginPeriod(1);
+        KeyHook.KeyDown += Touch;
         running = true;
         thread = new Thread(Loop) { IsBackground = true, Name = "GlowForge engine", Priority = ThreadPriority.AboveNormal };
         thread.Start();
     }
 
-    public void Reconnect() => reconnectNow = true;
+    public void Reconnect() { reconnectNow = true; clock.Wake(); }
 
     void UseDemo()
     {
@@ -93,6 +105,7 @@ public sealed class LightEngine : IDisposable
             foreach (var d in Devices) Config.Layouts.Remove(d.Key);
             EnsureLayouts();
         }
+        Touch();
     }
 
     readonly List<Drivers.IRgbDriver> drivers = new();
@@ -153,6 +166,7 @@ public sealed class LightEngine : IDisposable
         failNote = null;
         Status = (list.Count == 0 ? "No devices found — demo devices shown" : $"{list.Count} device{(list.Count == 1 ? "" : "s")} ({string.Join(", ", names)})")
                  + orgb + (note != null ? " · " + note : "") + (conflict != null ? $" · ⚠ close {conflict}, it fights over the lights" : "");
+        Touch();
         DevicesChanged?.Invoke();
     }
 
@@ -170,7 +184,7 @@ public sealed class LightEngine : IDisposable
     {
         var sw = Stopwatch.StartNew();
         double last = 0, fpsT = 0;
-        int frames = 0;
+        int frames = 0, still = 0;
         long nextPoll = 0;
         reconnectNow = true;
         while (running)
@@ -194,20 +208,30 @@ public sealed class LightEngine : IDisposable
 
             float dt = (float)Math.Min(0.1, frameStart - last);
             last = frameStart;
-            lock (Sync) Render(frameStart, dt);
+            // asleep, or paused with no window open: nobody would see the frame
+            bool render = !Suspended && (!Paused || PreviewVisible);
+            bool moving = false;
+            if (render) lock (Sync) moving = Render(frameStart, dt);
             if (!Paused && !Suspended) Send();
 
             frames++;
             if (frameStart - fpsT >= 1) { Fps = (float)(frames / (frameStart - fpsT)); frames = 0; fpsT = frameStart; }
 
             double target = 1.0 / Math.Clamp(Config.Fps, 10, 120);
-            double wait = target - (sw.Elapsed.TotalSeconds - frameStart);
-            if (wait > 0) Thread.Sleep(TimeSpan.FromSeconds(wait));
+            still = moving || touched || busy ? 0 : still + 1;
+            Idle = still > StillFrames;
+            if (!Idle) { clock.Frame(target); continue; }
+            clock.Idle(IdleMs);
+            if (touched) still = 0;
+            last = sw.Elapsed.TotalSeconds - target;   // the idle time isn't animation time: ripples must start at their beginning
         }
     }
 
-    void Render(double t, float dt)
+    // Returns false when the next frame would come out the same.
+    bool Render(double t, float dt)
     {
+        bool dirty = touched;
+        touched = false;
         ctx.T = t;
         ctx.Dt = dt;
         bool needAudio = false, needScreen = false, needKeys = false, needSensors = false;
@@ -237,7 +261,11 @@ public sealed class LightEngine : IDisposable
             try { l.Effect.Render(scratch, ctx); } catch { continue; }
             Composite(result, scratch, l.Opacity, l.Blend);
         }
-        Array.Copy(result.Px, preview, preview.Length);
+        if (dirty || !Bytes(result.Px).SequenceEqual(Bytes(preview)))
+        {
+            dirty = true;
+            Array.Copy(result.Px, preview, preview.Length);
+        }
 
         float gb = Config.Brightness;
         foreach (var d in Devices)
@@ -253,7 +281,28 @@ public sealed class LightEngine : IDisposable
             }
         }
         if (TestHeaders) RenderHeaderTest(t);
+
+        // brightness, the header test and layouts change LEDs without changing the canvas
+        int total = 0;
+        foreach (var d in Devices) total += d.LedCount;
+        if (lastOut.Length != total) { lastOut = new uint[total]; dirty = true; }
+        int at = 0;
+        foreach (var d in Devices)
+        {
+            var part = lastOut.AsSpan(at, d.LedCount);
+            var now = d.Out.AsSpan(0, d.LedCount);
+            if (!now.SequenceEqual(part)) { now.CopyTo(part); dirty = true; }
+            at += d.LedCount;
+        }
+        if (dirty) FrameVersion++;
+
+        if (TestHeaders) return true;
+        foreach (var l in Active.Layers)
+            if (l.Enabled && l.Opacity > 0 && !l.Effect.Still) return true;
+        return false;
     }
+
+    static ReadOnlySpan<byte> Bytes(Rgba[] px) => System.Runtime.InteropServices.MemoryMarshal.AsBytes(px.AsSpan());
 
     // ---- ARGB header test: D_LED1 red, D_LED2 blue, with a white dot walking along each ----
 
@@ -495,6 +544,7 @@ public sealed class LightEngine : IDisposable
     {
         Suspended = false;
         Reconnect();
+        Touch();
     }
 
     // Turn devices off before quitting so they don't freeze on the last frame.
@@ -520,10 +570,12 @@ public sealed class LightEngine : IDisposable
     public void Dispose()
     {
         running = false;
+        clock.Wake();
         thread?.Join(1000);
         Blackout();
         foreach (var d in drivers) { try { d.Close(); } catch { } }
-        timeEndPeriod(1);
+        KeyHook.KeyDown -= Touch;
+        clock.Dispose();
         audio.Dispose();
         screen.Dispose();
         sensors.Dispose();

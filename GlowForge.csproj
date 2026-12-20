@@ -19,4 +19,9 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
 
+  <!-- The fan guard is the same program under another name, so killing GlowForge.exe by name leaves it running. -->
+  <Target Name="FanGuardExe" AfterTargets="Build">
+    <Copy SourceFiles="$(OutDir)GlowForge.exe" DestinationFiles="$(OutDir)GlowForgeFanGuard.exe" SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

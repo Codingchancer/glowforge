@@ -311,6 +311,7 @@ public sealed class SensorInput : IDisposable
 public static class KeyHook
 {
     public static readonly ConcurrentQueue<int> Pressed = new();
+    public static event Action KeyDown;   // raised inside the hook: handlers must return at once
     static readonly HashSet<int> down = new();
     static IntPtr hook;
     static HookProc proc;
@@ -340,7 +341,7 @@ public static class KeyHook
             int msg = (int)wParam, vk = Marshal.ReadInt32(lParam);
             if (msg == 0x100 || msg == 0x104)
             {
-                if (down.Add(vk) && Pressed.Count < 64) Pressed.Enqueue(vk);
+                if (down.Add(vk) && Pressed.Count < 64) { Pressed.Enqueue(vk); KeyDown?.Invoke(); }
             }
             else if (msg == 0x101 || msg == 0x105) down.Remove(vk);
         }
