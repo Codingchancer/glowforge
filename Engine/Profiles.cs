@@ -50,6 +50,35 @@ public sealed class Profile
 
     public Profile Clone(string name) => new() { Name = name, Apps = "", Layers = Layers.Select(l => l.Clone()).ToList() };
 
+    // ---- profile files (.glowforge-profile): layers and their settings, to share or keep. App lists stay home. ----
+    public const string FileExt = ".glowforge-profile";
+    static readonly JsonSerializerOptions FileOpts = new() { IncludeFields = true, WriteIndented = true };
+    sealed class FileForm { public int GlowForgeProfile = 1; public string Name; public List<Layer> Layers; }
+
+    public void Export(string path)
+    {
+        foreach (var l in Layers) l.Capture();
+        File.WriteAllText(path, JsonSerializer.Serialize(new FileForm { Name = Name, Layers = Layers }, FileOpts));
+    }
+
+    // Returns null and a reason when the file isn't a profile. Layers whose effect this version doesn't have are left out.
+    public static Profile Import(string path, out string note)
+    {
+        note = null;
+        FileForm f;
+        try { f = JsonSerializer.Deserialize<FileForm>(File.ReadAllText(path), FileOpts); }
+        catch { note = "This file isn't a GlowForge profile."; return null; }
+        if (f?.Layers == null || f.GlowForgeProfile < 1) { note = "This file isn't a GlowForge profile."; return null; }
+        if (f.GlowForgeProfile > 1) { note = "This profile was made by a newer GlowForge."; return null; }
+        var known = Effects.Catalog.Select(e => e.Id).ToHashSet();
+        var unknown = f.Layers.Where(l => !known.Contains(l.EffectId)).Select(l => l.EffectId).Distinct().ToList();
+        var p = new Profile { Name = string.IsNullOrWhiteSpace(f.Name) ? Path.GetFileNameWithoutExtension(path) : f.Name.Trim(), Layers = f.Layers.Where(l => known.Contains(l.EffectId)).ToList() };
+        if (p.Layers.Count == 0) { note = "None of this profile's effects exist in this version of GlowForge."; return null; }
+        if (unknown.Count > 0) note = $"Left out effects this version doesn't have: {string.Join(", ", unknown)}.";
+        foreach (var l in p.Layers) l.Bind();
+        return p;
+    }
+
     public bool MatchesApp(string exe)
     {
         if (string.IsNullOrWhiteSpace(Apps) || string.IsNullOrEmpty(exe)) return false;

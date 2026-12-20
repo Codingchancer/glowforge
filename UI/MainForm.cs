@@ -186,8 +186,8 @@ sealed class MainForm : Form, IApiHost
     Control BuildTop()
     {
         // Profile picker and its actions on the left, Delete set apart, the auto-switch field takes the rest.
-        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Panel, ColumnCount = 9, RowCount = 1, Padding = new Padding(10, 9, 12, 9) };
-        foreach (var w in new[] { -1, -1, -1, -1, -1, -1, -1, -1, 100 })
+        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Panel, ColumnCount = 10, RowCount = 1, Padding = new Padding(10, 9, 12, 9) };
+        foreach (var w in new[] { -1, -1, -1, -1, -1, -1, -1, -1, -1, 100 })
             bar.ColumnStyles.Add(w < 0 ? new ColumnStyle(SizeType.AutoSize) : new ColumnStyle(SizeType.Percent, 100));
         Label L(string t, int left) => new() { Text = t, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(left, 0, 8, 0), ForeColor = Theme.Dim };
         FlatBtn B(string t, string glyph, Action a, string tip, BtnKind k = BtnKind.Quiet) =>
@@ -224,7 +224,7 @@ sealed class MainForm : Form, IApiHost
         {
             L("Profile", 0), profileBox,
             B("New", "\uE710", NewProfile, "New profile"), B("Duplicate", "\uE8C8", CopyProfile, "Make a copy of this profile"),
-            B("Rename", "\uE8AC", RenameProfile, "Rename this profile"), delete,
+            B("Rename", "\uE8AC", RenameProfile, "Rename this profile"), shareBtn = B("Share", "\uE72D", ShowShareMenu, "Save this profile to a file, or add one from a file"), delete,
             L("Auto-switch for", 28), new Label { Width = 0, Margin = new Padding(0) }, appsField,
         });
         var card = new RoundPanel { Dock = DockStyle.Top, Height = 50 };
@@ -663,6 +663,36 @@ sealed class MainForm : Form, IApiHost
         var p = new Profile { Name = UniqueName(name), Layers = { Layer.Make("rainbow") } };
         lock (eng.Sync) cfg.Profiles.Add(p);
         SetProfile(p, true);
+    }
+
+    FlatBtn shareBtn;
+
+    void ShowShareMenu()
+    {
+        var m = Theme.Menu();
+        m.Items.Add("Save this profile to a file…", null, (_, _) => ExportProfile());
+        m.Items.Add("Add a profile from a file…", null, (_, _) => ImportProfile());
+        m.Show(shareBtn, new Point(0, shareBtn.Height));
+    }
+
+    void ExportProfile()
+    {
+        using var d = new SaveFileDialog { Title = "Save profile", Filter = $"GlowForge profile (*{Profile.FileExt})|*{Profile.FileExt}", FileName = string.Concat(eng.Active.Name.Split(Path.GetInvalidFileNameChars())) + Profile.FileExt };
+        if (d.ShowDialog(this) != DialogResult.OK) return;
+        try { lock (eng.Sync) eng.Active.Export(d.FileName); tray.ShowBalloonTip(1500, "GlowForge", "Saved " + Path.GetFileName(d.FileName), ToolTipIcon.None); }
+        catch (Exception ex) { Dialog.Okay(this, "Save profile", "Couldn't save the file: " + ex.Message, "OK"); }
+    }
+
+    void ImportProfile()
+    {
+        using var d = new OpenFileDialog { Title = "Add a profile", Filter = $"GlowForge profile (*{Profile.FileExt})|*{Profile.FileExt}|All files|*.*" };
+        if (d.ShowDialog(this) != DialogResult.OK) return;
+        var p = Profile.Import(d.FileName, out var note);
+        if (p == null) { Dialog.Okay(this, "Add a profile", note, "OK"); return; }
+        p.Name = UniqueName(p.Name);
+        lock (eng.Sync) cfg.Profiles.Add(p);
+        SetProfile(p, true);
+        if (note != null) Dialog.Okay(this, "Add a profile", $"Added \u201C{p.Name}\u201D. {note}", "OK");
     }
 
     void CopyProfile()
