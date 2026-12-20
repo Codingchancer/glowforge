@@ -421,7 +421,9 @@ sealed class HRow : Panel
 // A Panel whose docked children move together (see BatchDock).
 class DockPanel : Panel
 {
-    public override System.Windows.Forms.Layout.LayoutEngine LayoutEngine => BatchDock.Instance;
+    // A panel that sizes itself to its content (AutoSize, e.g. the fan cards) keeps the normal engine: only that
+    // one can tell WinForms its content size (the hook is internal), BatchDock would report an empty panel.
+    public override System.Windows.Forms.Layout.LayoutEngine LayoutEngine => AutoSize ? base.LayoutEngine : BatchDock.Instance;
 }
 
 // Text drawn in one batch on the raw device context. TextRenderer on a Graphics hands the GDI+ state over to GDI
