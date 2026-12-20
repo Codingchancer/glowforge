@@ -2,7 +2,7 @@
 
 GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan control in one small .NET 10 WinForms app. It has its own USB, HID and I2C drivers, no OpenRGB, no account and no ads. The goal is to match every SignalRGB feature while being much lighter and faster; see `reports/SignalRGB deep dive for GlowForge.md`.
 
-This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1. Read all of it before you change anything.
+This file is the complete state as of **20 Dec 2026, late evening** (last commit before the account change: see `git log -1`). Read all of it before you change anything.
 
 **Where things stand right now:**
 - Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED, E1.31 and the OpenRGB SDK server are done. Phase 6 (ship): settings safety, profile files and a portable release zip are done (section 8). Tests: `cd tests; dotnet test` (15 pass).
@@ -16,9 +16,14 @@ This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1
   7. Artemis or another OpenRGB-protocol app against Settings › Share devices.
 - The running copy is the real build in `bin\Release\…` (started without admin on 20 Dec 2026, settings migrated to v2 with a backup in `backups\`).
 - The user asked (20 Dec 2026) to go through all phases in one run until the 5-hour usage reached 98%, without asking them anything while they were away.
-- **Phase 2 still needs `tools/fantest.ps1` run as admin** (one UAC prompt, the user was away) and a real calibration run on the fans. Both need admin, so the user has to approve the prompt.
 - UI Design Review is enabled on the account, but it was enabled mid-session, so its command didn't load there. Its skill files are on disk under `%LOCALAPPDATA%\Claude-Data\…\rpm\…\plugin_01FHqM1TTEjJH1AWW2LfSrkT\skills\ui-review\SKILL.md`; Phase 2 followed that file by hand. In a new session `/3d633e8a-5eb0-4e7e-a7cc-826df3151b9c:review` should work.
-- GlowForge is running the latest build **without admin**. It gets admin from the startup task at the next logon; until then fan control is off and the BIOS has the fans.
+- GlowForge is running the latest build **without admin** (fan cards only show with admin; it gets admin from the startup task at the next logon).
+- **Session of 20 Dec 2026, in order:** Phases 3–6 built and committed; a code review of everything since `986bc18` found 4 real bugs, all fixed in `7ead5e3` (screen grab held a lock during AcquireNextFrame; OpenRGB server kept serving clients after being turned off; partial OpenRGB updates applied brightness twice; temperature rules got no sensor data without admin). Then fantest passed and three fans were calibrated (item 1 above); the fan card now says "Never stops" for a fan that still turns at 0% (`c7377bf`).
+- **Open small items for the next session:**
+  - Cooling page (admin view): the fan-card area shows an unthemed light-grey Windows scrollbar between the cards and the curve library. `UI/CoolingPanel.cs` line ~15 uses a plain `FlowLayoutPanel` with `AutoScroll`; move it into the themed `ScrollPanel` (`UI/Widgets.cs`) like the other pages. Check with a screenshot as admin.
+  - Game Events effect: point users to Settings › "Set up CS2 and Dota 2" from the effect (UI review leftover).
+  - Calibration "never stops" text is not yet screenshot-checked (needs the admin view).
+- **Automating the admin window:** pressing buttons in the elevated GlowForge via UIA/MSAA from an elevated script did not work (the Calibrate dialogs never opened). Calibration was done by the user clicking. `tools/fantest.ps1` itself works fine through `Start-Process powershell -Verb RunAs` (one UAC prompt); give it a copy of the bin folder as `-Dir`.
 - The GPU RGB chip still doesn't answer. **Next step:** the user shuts the PC down with the power off for ~10 s, then run `--probe --gpu-scan` (section 7, item 1).
 
 ---
