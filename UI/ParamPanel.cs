@@ -41,7 +41,7 @@ sealed class ParamPanel : FlowLayoutPanel
                 var label = new Label { AutoSize = false, Width = w, Height = 18, Margin = new Padding(3, 6, 3, 0) };
                 void SetText() => label.Text = $"{f.Label}: {f.Value:0.##}";
                 SetText();
-                var tb = new TrackBar
+                var tb = new Slider
                 {
                     Minimum = 0, Maximum = 1000, TickStyle = TickStyle.None, AutoSize = false, Width = w, Height = 26,
                     Value = (int)Math.Round((f.Value - f.Min) / (f.Max - f.Min) * 1000),

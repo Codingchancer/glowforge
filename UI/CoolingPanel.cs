@@ -9,10 +9,10 @@ sealed class CoolingPanel : Panel
 {
     readonly FanService fans;
     readonly AppConfig cfg;
-    readonly Label status = new() { AutoSize = false, Dock = DockStyle.Top, Height = 40, Tag = "dim", Padding = new Padding(4, 0, 0, 0) };
-    readonly Button adminBtn = new() { Text = "Restart as administrator", Width = 190, Height = 28 };
+    readonly Label status = new() { AutoSize = false, Dock = DockStyle.Top, Height = 40, Tag = "dim" };
+    readonly Button adminBtn = new() { Text = "Restart as administrator", Width = 200, Height = 32, Tag = "keep", BackColor = Theme.Accent, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) };
     readonly Label temps = new() { AutoSize = false, Dock = DockStyle.Top, Height = 22, Tag = "dim", Padding = new Padding(4, 0, 0, 0) };
-    readonly FlowLayoutPanel cards = new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(4) };
+    readonly FlowLayoutPanel cards = new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(0, 10, 0, 0) };
     readonly System.Windows.Forms.Timer tick = new() { Interval = 1000 };
     readonly List<Card> built = new();
     public event Action Changed;
@@ -23,7 +23,7 @@ sealed class CoolingPanel : Panel
         fans = fanService;
         cfg = config;
         BackColor = Theme.Bg;
-        Padding = new Padding(12, 6, 12, 6);
+        Padding = new Padding(20, 14, 20, 6);
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
         adminBtn.Click += (_, _) => RestartAsAdmin?.Invoke();
@@ -32,9 +32,9 @@ sealed class CoolingPanel : Panel
 
         Controls.Add(cards);
         Controls.Add(temps);
-        Controls.Add(status);
         Controls.Add(top);
-        Controls.Add(Theme.Header("Cooling"));
+        Controls.Add(status);
+        Controls.Add(new Label { Text = "Cooling", Font = Theme.Title, Dock = DockStyle.Top, Height = 34 });
         Theme.Apply(this);
 
         tick.Tick += (_, _) => RefreshView();
@@ -82,17 +82,17 @@ sealed class CoolingPanel : Panel
         Changed?.Invoke();
     }
 
-    sealed class Card : Panel
+    sealed class Card : RoundPanel
     {
         public readonly FanHeader Header;
         readonly CoolingPanel owner;
         readonly TextBox label = new() { Width = 180 };
         readonly Label hwName = new() { AutoSize = true, Tag = "dim", Margin = new Padding(6, 6, 0, 0) };
-        readonly Label readout = new() { AutoSize = false, Width = 300, Height = 30, Font = new Font("Segoe UI Semibold", 13f) };
+        readonly Label readout = new() { AutoSize = false, Width = 300, Height = 30, Font = Theme.Title };
         readonly Label note = new() { AutoSize = false, Width = 300, Height = 18, Tag = "dim" };
         readonly ComboBox mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
         readonly Label fixedLabel = new() { AutoSize = false, Width = 300, Height = 18 };
-        readonly TrackBar fixedBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 300, Height = 26 };
+        readonly Slider fixedBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 300, Height = 26 };
         readonly ComboBox sensor = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         readonly TextBox points = new() { Width = 300 };
         readonly CurveGraph graph = new() { Width = 300, Height = 110 };
@@ -113,8 +113,8 @@ sealed class CoolingPanel : Panel
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             BackColor = Theme.Panel;
-            Margin = new Padding(6);
-            Padding = new Padding(12, 10, 12, 12);
+            Margin = new Padding(0, 0, 12, 12);
+            Padding = new Padding(16, 12, 16, 14);
 
             var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Dock = DockStyle.Fill, BackColor = Theme.Panel };
             var nameRow = Row();
@@ -202,7 +202,7 @@ sealed class CoolingPanel : Panel
         public void Update(bool ready, TempReading[] temps)
         {
             string rpm = Header.Rpm is float r ? $"{r:0} RPM" : "– RPM";
-            string pct = Header.Percent is float p ? $"{p:0}%" : "–";
+            string pct = Header.Percent is float p ? $"{p:0}%" : "BIOS";
             readout.Text = $"{rpm}   ·   {pct}";
             note.Text = ready ? Header.Note : "Not controlled";
             spin.Enabled = ready;

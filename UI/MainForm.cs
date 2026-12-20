@@ -11,22 +11,26 @@ sealed class MainForm : Form
     readonly AppConfig cfg;
     readonly CanvasView view;
     readonly ComboBox profileBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190 };
-    readonly TrackBar brightBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 150, Height = 26 };
-    readonly CheckBox pauseBox = new() { Text = "Pause lighting", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
+    readonly Slider brightBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 150, Height = 26 };
+    readonly CheckBox pauseBox = new() { Text = "Pause lighting" };   // state only; the player bar's play button drives it
     readonly TextBox appsBox = new() { Width = 260, PlaceholderText = "e.g. cs2, valorant, spotify" };
-    readonly Label status = new() { Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0), Tag = "dim" };
+    readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, Tag = "dim", AutoEllipsis = true };
+    readonly Label nowLabel = new() { Dock = DockStyle.Top, Height = 24, Font = Theme.Big, AutoEllipsis = true };
+    readonly Label brightLabel = new() { AutoSize = false, Width = 44, Height = 36, TextAlign = ContentAlignment.MiddleLeft, Tag = "dim" };
+    IconButton playBtn;
+    LedStrip ledStrip;
+    Control lightingPage;
+    NavButton navLighting, navCooling;
     readonly CheckedListBox deviceList = new() { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
     readonly Label devName = new() { AutoSize = false, Height = 36, Dock = DockStyle.Fill, Tag = "dim" };
     readonly ComboBox shapeBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
-    readonly TrackBar devBright = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
+    readonly Slider devBright = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
     readonly CheckedListBox layerList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-    readonly TrackBar opacityBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
+    readonly Slider opacityBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
     readonly ComboBox blendBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
     readonly ParamPanel paramPanel;
     readonly FanService fans;
     readonly CoolingPanel cooling;
-    Control leftPanel, rightPanel;
-    Button lightingTab, coolingTab;
     readonly NotifyIcon tray;
     readonly System.Windows.Forms.Timer frameTimer = new() { Interval = 33 };
     readonly System.Windows.Forms.Timer slowTimer = new() { Interval = 250 };
@@ -60,15 +64,13 @@ sealed class MainForm : Form
         paramPanel = new ParamPanel(eng.Sync) { Dock = DockStyle.Fill };
 
         cooling = new CoolingPanel(fans, cfg) { Dock = DockStyle.Fill, Visible = false };
+        lightingPage = BuildLightingPage();
+        // docking: the last added is laid out first, so the player bar spans the full width
         Controls.Add(cooling);
-        Controls.Add(view);
-        Controls.Add(leftPanel = BuildLeft());
-        Controls.Add(rightPanel = BuildRight());
-        Controls.Add(BuildTop());
-        Controls.Add(status);
-        view.BringToFront();
+        Controls.Add(lightingPage);
+        Controls.Add(BuildSidebar());
+        Controls.Add(BuildPlayer());
         Theme.Apply(this);
-        status.BackColor = Theme.Panel;
         ShowPage(false);
 
         tray = new NotifyIcon { Icon = Icon, Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
@@ -79,7 +81,12 @@ sealed class MainForm : Form
         eng.DevicesChanged += () => { if (IsHandleCreated) BeginInvoke(RefreshDevices); };
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
-        frameTimer.Tick += (_, _) => { if (Visible && WindowState != FormWindowState.Minimized) view.RefreshFrame(); };
+        frameTimer.Tick += (_, _) =>
+        {
+            if (!Visible || WindowState == FormWindowState.Minimized) return;
+            if (lightingPage.Visible) view.RefreshFrame();
+            ledStrip.RefreshFrame();
+        };
         slowTimer.Tick += (_, _) => SlowTick();
         saveTimer.Tick += (_, _) => { saveTimer.Stop(); SaveNow(); };
 
@@ -106,7 +113,7 @@ sealed class MainForm : Form
     {
         var bar = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Panel, Padding = new Padding(8, 6, 8, 6), WrapContents = true,
+            Dock = DockStyle.Fill, BackColor = Theme.Panel, Padding = new Padding(8, 8, 8, 4), WrapContents = false,
         };
         Label L(string t) => new() { Text = t, AutoSize = true, Margin = new Padding(10, 7, 3, 3) };
         Button Btn(string t, Action a, int w = 70)
@@ -123,32 +130,34 @@ sealed class MainForm : Form
         };
         brightBar.ValueChanged += (_, _) =>
         {
+            brightLabel.Text = brightBar.Value + "%";
             if (updatingUi) return;
             cfg.Brightness = brightBar.Value / 100f;
             MarkDirty();
         };
-        pauseBox.CheckedChanged += (_, _) => eng.Paused = pauseBox.Checked;
+        pauseBox.CheckedChanged += (_, _) =>
+        {
+            eng.Paused = pauseBox.Checked;
+            playBtn.Glyph = pauseBox.Checked ? "\uE768" : "\uE769";
+        };
         appsBox.TextChanged += (_, _) => { if (updatingUi) return; lock (eng.Sync) eng.Active.Apps = appsBox.Text; MarkDirty(); };
 
-        var settings = Btn("Settings ▾", () => { }, 90);
-        var menu = BuildSettingsMenu();
-        settings.Click += (_, _) => menu.Show(settings, new Point(0, settings.Height));
-
+        profileBox.Margin = new Padding(3, 4, 6, 3);
+        appsBox.Margin = new Padding(3, 4, 3, 3);
         bar.Controls.AddRange(new Control[]
         {
-            lightingTab = Btn("Lighting", () => ShowPage(false), 80), coolingTab = Btn("Cooling", () => ShowPage(true), 80),
             L("Profile"), profileBox,
             Btn("New", NewProfile, 52), Btn("Copy", CopyProfile, 52), Btn("Rename", RenameProfile, 66), Btn("Delete", DeleteProfile, 60),
-            L("Brightness"), brightBar, pauseBox,
-            L("Auto-use for apps:"), appsBox,
-            settings,
+            L("Switch to this profile when these apps run"), appsBox,
         });
-        return bar;
+        var card = new RoundPanel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(4, 0, 4, 0) };
+        card.Controls.Add(bar);
+        return card;
     }
 
     Control BuildLeft()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Left, Width = 250, ColumnCount = 1, BackColor = Theme.Panel, Padding = new Padding(10, 4, 10, 10) };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, BackColor = Theme.Panel, Padding = new Padding(8, 0, 8, 6) };
         t.Controls.Add(Theme.Header("Devices"));
         t.Controls.Add(deviceList);
         t.Controls.Add(Theme.Header("Selected device"));
@@ -197,7 +206,7 @@ sealed class MainForm : Form
 
     Control BuildRight()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Right, Width = 330, ColumnCount = 1, BackColor = Theme.Panel, Padding = new Padding(10, 4, 10, 10) };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, BackColor = Theme.Panel, Padding = new Padding(8, 0, 8, 6) };
         t.Controls.Add(Theme.Header("Layers (top layer first)"));
         t.Controls.Add(layerList);
 
@@ -258,6 +267,85 @@ sealed class MainForm : Form
         };
         paramPanel.Changed += MarkDirty;
         return t;
+    }
+
+    // Lighting page: profile bar on top, devices card | canvas | layers card.
+    Control BuildLightingPage()
+    {
+        var page = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 14, 14, 14) };
+        RoundPanel Card(Control inner, DockStyle dock, int width)
+        {
+            var c = new RoundPanel { Dock = dock, Width = width, Padding = new Padding(6, 6, 6, 6) };
+            c.Controls.Add(inner);
+            return c;
+        }
+        var stage = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 0, 14, 0) };
+        stage.Controls.Add(view);
+        page.Controls.Add(stage);
+        page.Controls.Add(Card(BuildLeft(), DockStyle.Left, 262));
+        page.Controls.Add(Card(BuildRight(), DockStyle.Right, 340));
+        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 14, BackColor = Theme.Bg });
+        page.Controls.Add(BuildTop());
+        return page;
+    }
+
+    Control BuildSidebar()
+    {
+        var side = new Panel { Dock = DockStyle.Left, Width = 76, BackColor = Theme.Side };
+        var logo = new PictureBox { Dock = DockStyle.Top, Height = 64, SizeMode = PictureBoxSizeMode.CenterImage, Image = Icon.ToBitmap(), BackColor = Theme.Side };
+        navLighting = new NavButton("\uEA80", "Lighting") { Dock = DockStyle.Top };
+        navCooling = new NavButton("\uE9CA", "Cooling") { Dock = DockStyle.Top };
+        var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
+        navLighting.Click += (_, _) => ShowPage(false);
+        navCooling.Click += (_, _) => ShowPage(true);
+        var menu = BuildSettingsMenu();
+        settings.Click += (_, _) => menu.Show(settings, new Point(settings.Width, 0));
+        side.Controls.Add(navCooling);
+        side.Controls.Add(navLighting);
+        side.Controls.Add(logo);
+        side.Controls.Add(settings);
+        return side;
+    }
+
+    // Bottom bar on every page: live LED colours, what's playing, play/pause, profile skip, brightness.
+    Control BuildPlayer()
+    {
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 82, BackColor = Theme.Side };
+        ledStrip = new LedStrip(eng) { Dock = DockStyle.Top, Height = 3 };
+
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Theme.Side, Padding = new Padding(18, 10, 18, 10) };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var now = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Side, Margin = new Padding(0) };
+        now.Controls.Add(status);
+        now.Controls.Add(nowLabel);
+        nowLabel.Cursor = Cursors.Hand;
+        nowLabel.Click += (_, _) => ShowPage(false);
+
+        var controls = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Side, Margin = new Padding(0), Anchor = AnchorStyles.None };
+        var prev = new IconButton("\uE892", "Previous profile") { Margin = new Padding(4, 6, 4, 0) };
+        playBtn = new IconButton("\uE769", "Pause or resume lighting (Ctrl+Alt+L)", 44) { Primary = true, Margin = new Padding(6, 2, 6, 0) };
+        var next = new IconButton("\uE893", "Next profile (Ctrl+Alt+P)") { Margin = new Padding(4, 6, 4, 0) };
+        prev.Click += (_, _) => PrevProfile();
+        playBtn.Click += (_, _) => pauseBox.Checked = !pauseBox.Checked;
+        next.Click += (_, _) => NextProfile();
+        controls.Controls.AddRange(new Control[] { prev, playBtn, next });
+
+        var right = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = Theme.Side, Margin = new Padding(0) };
+        var sun = new Label { Text = "\uE706", Font = new Font(Theme.IconFont, 12f), AutoSize = false, Width = 28, Height = 36, TextAlign = ContentAlignment.MiddleCenter, Tag = "dim" };
+        brightBar.Width = 170; brightBar.Height = 36; brightBar.Margin = new Padding(0);
+        new ToolTip().SetToolTip(brightBar, "Brightness (Ctrl+Alt+PgUp / PgDn)");
+        right.Controls.AddRange(new Control[] { brightLabel, brightBar, sun });
+
+        grid.Controls.Add(now, 0, 0);
+        grid.Controls.Add(controls, 1, 0);
+        grid.Controls.Add(right, 2, 0);
+        bar.Controls.Add(grid);
+        bar.Controls.Add(ledStrip);
+        return bar;
     }
 
     ContextMenuStrip BuildAddMenu()
@@ -368,12 +456,13 @@ sealed class MainForm : Form
         public override Color ImageMarginGradientBegin => Theme.Panel;
         public override Color ImageMarginGradientMiddle => Theme.Panel;
         public override Color ImageMarginGradientEnd => Theme.Panel;
-        public override Color MenuItemSelected => Color.FromArgb(60, 50, 90);
-        public override Color MenuItemBorder => Theme.Accent;
-        public override Color MenuBorder => Color.FromArgb(60, 60, 75);
-        public override Color SeparatorDark => Color.FromArgb(60, 60, 75);
-        public override Color CheckBackground => Color.FromArgb(70, 55, 110);
-        public override Color CheckSelectedBackground => Color.FromArgb(90, 70, 140);
+        public override Color MenuItemSelected => Theme.Hover;
+        public override Color MenuItemBorder => Theme.Hover;
+        public override Color MenuBorder => Theme.Line;
+        public override Color SeparatorDark => Theme.Line;
+        public override Color CheckBackground => Theme.Accent;
+        public override Color CheckSelectedBackground => Theme.AccentHi;
+        public override Color CheckPressedBackground => Theme.AccentHi;
     }
 
     // ---------------- profiles ----------------
@@ -384,6 +473,7 @@ sealed class MainForm : Form
         profileBox.Items.Clear();
         foreach (var p in cfg.Profiles) profileBox.Items.Add(p.Name);
         profileBox.SelectedIndex = cfg.Profiles.IndexOf(eng.Active);
+        nowLabel.Text = eng.Active.Name;
         appsBox.Text = eng.Active.Apps;
         updatingUi = false;
     }
@@ -451,6 +541,12 @@ sealed class MainForm : Form
             next = cfg.Profiles[Math.Min(i, cfg.Profiles.Count - 1)];
         }
         SetProfile(next, true);
+    }
+
+    void PrevProfile()
+    {
+        int n = cfg.Profiles.Count;
+        SetProfile(cfg.Profiles[(cfg.Profiles.IndexOf(eng.Active) - 1 + n) % n], true);
     }
 
     void NextProfile()
@@ -587,8 +683,9 @@ sealed class MainForm : Form
 
     void SlowTick()
     {
-        status.Text = $"  {eng.Status}     ·     effects {eng.Fps:0} FPS · {eng.LedReport}{(eng.Paused ? "     ·     PAUSED" : "")}{(autoSwitched ? $"     ·     auto profile: {eng.Active.Name}" : "")}";
-        if (eng.TestHeaders) status.Text = "  " + eng.TestInfo + "     ·     untick Settings > Test ARGB headers to stop";
+        status.Text = eng.Paused ? "Paused. The lights are off until you press play."
+            : $"{eng.Status}    {eng.Fps:0} FPS    {eng.LedReport}{(autoSwitched ? "    switched automatically for a running app" : "")}";
+        if (eng.TestHeaders) status.Text = eng.TestInfo + "    Untick Settings > Test ARGB headers to stop.";
 
         if (eng.NeedsKeys && !KeyHook.Installed) KeyHook.Install();
         else if (!eng.NeedsKeys && KeyHook.Installed) KeyHook.Uninstall();
@@ -626,11 +723,10 @@ sealed class MainForm : Form
     void ShowPage(bool coolingPage)
     {
         SuspendLayout();
-        view.Visible = leftPanel.Visible = rightPanel.Visible = !coolingPage;
+        lightingPage.Visible = !coolingPage;
         cooling.Visible = coolingPage;
-        if (coolingPage) cooling.BringToFront(); else view.BringToFront();
-        lightingTab.BackColor = coolingPage ? Theme.Input : Theme.Accent;
-        coolingTab.BackColor = coolingPage ? Theme.Accent : Theme.Input;
+        navLighting.Selected = !coolingPage;
+        navCooling.Selected = coolingPage;
         ResumeLayout();
     }
 

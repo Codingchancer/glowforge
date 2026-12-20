@@ -1,4 +1,4 @@
-- Read HANDOFF.md first.
+- Read HANDOFF.md first. Do every step its starter prompts list and use every skill or command they name (frontend-design and /ui-design-review:review for UI work, deep-research for hardware research). If one isn't available, say so and get it installed; never skip it.
 - Never send 0xAA to the GPU RGB chip (it writes to the card's flash).
 - Close or restart GlowForge yourself, without asking the user: run `GlowForge.exe --exit` (clean shutdown: fans back to BIOS, lights off; also closes the admin copy). Use Stop-Process only if --exit fails.
 - Close SignalRGB, iCUE, RGB Fusion and OpenRGB before testing on real hardware.
