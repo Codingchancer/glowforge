@@ -595,9 +595,9 @@ sealed class ScreenFx : Effect
     const int Bins = 24;
     public ScreenFx()
     {
-        // "show" replaces "mode" (Mirror screen / Average color): saved profiles start on Main color, the mode most
-        // people expect from fans and strips (one fan shows one color, not a slice of the screen)
-        mode = Ch("show", "Show", 0, "Main color", "Mirror screen", "Average color");
+        // Mirror screen first and the default: each LED shows its own part of the screen (the user wants this).
+        // Saved under "area", so profiles that were switched to Main color for a while go back to mirroring.
+        mode = Ch("area", "Show", 0, "Mirror screen", "Main color", "Average color");
         // new keys (were "sat" 1.3 / "gain" 1.2): profiles saved with the old boosted defaults start from true colors
         sat = F("saturation", "Saturation", 0, 2, 1);
         gain = F("brightness", "Brightness", 0.5f, 3, 1);
@@ -659,11 +659,11 @@ sealed class ScreenFx : Effect
         var s = k.Screen;
         if (prev == null || prev.Length != c.Px.Length) prev = new Rgba[c.Px.Length];
         float keep = smooth.Value;
-        Rgba one = s.Px.Length == 0 ? Rgba.Black : mode.Index == 0 ? MainColor(s) : s.Avg;
+        Rgba one = s.Px.Length == 0 || mode.Index == 0 ? Rgba.Black : mode.Index == 1 ? MainColor(s) : s.Avg;
         for (int y = 0; y < c.H; y++)
             for (int x = 0; x < c.W; x++)
             {
-                Rgba col = s.Px.Length == 0 || mode.Index != 1 ? one
+                Rgba col = s.Px.Length == 0 || mode.Index != 0 ? one
                     : Canvas.SampleArray(s.Px, s.W, s.H, (x + 0.5f) / c.W * s.W, (y + 0.5f) / c.H * s.H);
                 if (sat.Value != 1)
                 {
