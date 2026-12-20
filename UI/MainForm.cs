@@ -174,6 +174,8 @@ sealed class MainForm : Form, IApiHost
         eng.Start();
         fans.Start();
         StartApi();
+        if (AppConfig.LoadProblem is { } problem)
+            HandleCreated += (_, _) => BeginInvoke(() => tray.ShowBalloonTip(8000, "GlowForge settings", problem, ToolTipIcon.Warning));
         frameTimer.Start();
         slowTimer.Start();
     }
@@ -533,6 +535,28 @@ sealed class MainForm : Form, IApiHost
         var useOrgb = new ToolStripMenuItem("Also use OpenRGB (for other devices)") { CheckOnClick = true };
         useOrgb.Click += (_, _) => { cfg.UseOpenRgb = useOrgb.Checked; MarkDirty(); eng.Reconnect(); };
         m.Opening += (_, _) => useOrgb.Checked = cfg.UseOpenRgb;
+        var restore = new ToolStripMenuItem("Restore settings from a backup");
+        restore.DropDownOpening += (_, _) =>
+        {
+            restore.DropDownItems.Clear();
+            foreach (var b in AppConfig.Backups())
+            {
+                var file = b;
+                var when = File.GetLastWriteTime(file);
+                var name = Path.GetFileNameWithoutExtension(file)["glowforge-".Length..];
+                string label = name.Contains("before") ? $"{when:d MMM yyyy HH:mm} (before {name[(name.IndexOf("before") + 7)..].Replace('-', ' ')})" : $"{when:d MMM yyyy HH:mm}";
+                restore.DropDownItems.Add(label, null, (_, _) =>
+                {
+                    if (!Dialog.Confirm(this, "Restore settings", $"Go back to your settings from {when:d MMM yyyy HH:mm}? GlowForge restarts. Today's settings are kept as a backup too.", "Restore and restart")) return;
+                    AppConfig.Backup("before-restore-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                    AppConfig.ChooseRestore(file);
+                    Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--elevated-restart") { UseShellExecute = false });
+                    ExitApp();
+                });
+            }
+            if (restore.DropDownItems.Count == 0) restore.DropDownItems.Add(new ToolStripMenuItem("No backups yet (one is made each day)") { Enabled = false });
+        };
+        restore.DropDownItems.Add("…");
         var folder = new ToolStripMenuItem("Open settings folder");
         folder.Click += (_, _) => Process.Start("explorer.exe", AppContext.BaseDirectory);
         var cs2 = new ToolStripMenuItem("Set up CS2 and Dota 2 for the Game Events effect");
@@ -553,7 +577,7 @@ sealed class MainForm : Form, IApiHost
         };
         m.Opening += (_, _) => { apiItem.Checked = cfg.ApiEnabled; apiCopy.Visible = cfg.ApiEnabled && api != null; };
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, test, useOrgb, address, folder, new ToolStripSeparator(), cs2, apiItem, apiCopy, new ToolStripSeparator(), keys });
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, apiItem, apiCopy, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }

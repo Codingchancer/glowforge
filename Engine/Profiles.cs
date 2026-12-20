@@ -102,13 +102,64 @@ public sealed class AppConfig
     static readonly JsonSerializerOptions Opts = new() { IncludeFields = true, WriteIndented = true };
     public static string FilePath => Path.Combine(AppContext.BaseDirectory, "glowforge.json");
 
+    // ---------------- settings file safety ----------------
+    // A file that doesn't parse is never overwritten: it is kept as glowforge.broken-<time>.json and the newest
+    // backup that parses is used. A backup is made once a day and before every version migration (backups\, 14 kept).
+    // "Restore from a backup" puts the chosen file in glowforge.restore.json, which wins on the next start.
+
+    public const int CurrentVersion = 2;
+    public static string BackupDir => Path.Combine(AppContext.BaseDirectory, "backups");
+    static string RestorePath => Path.Combine(AppContext.BaseDirectory, "glowforge.restore.json");
+    public static string LoadProblem { get; private set; }   // shown to the user once the window is up
+
+    static AppConfig Parse(string file)
+    {
+        try { return File.Exists(file) ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(file), Opts) : null; }
+        catch { return null; }
+    }
+
+    public static IEnumerable<string> Backups() =>
+        Directory.Exists(BackupDir) ? Directory.GetFiles(BackupDir, "glowforge-*.json").OrderByDescending(File.GetLastWriteTimeUtc) : Enumerable.Empty<string>();
+
+    public static void Backup(string tag)
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return;
+            Directory.CreateDirectory(BackupDir);
+            var dst = Path.Combine(BackupDir, $"glowforge-{tag}.json");
+            if (!File.Exists(dst)) File.Copy(FilePath, dst);
+            foreach (var old in Backups().Skip(14)) File.Delete(old);
+        }
+        catch { }
+    }
+
+    public static void ChooseRestore(string backup) => File.Copy(backup, RestorePath, true);
+
     public static AppConfig Load()
     {
         AppConfig c = null;
-        try { if (File.Exists(FilePath)) c = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), Opts); }
-        catch { }
-        c ??= new AppConfig();
+        if (File.Exists(RestorePath))
+        {
+            c = Parse(RestorePath);
+            if (c != null) LoadProblem = "Settings were restored from the backup you picked.";
+            try { File.Delete(RestorePath); } catch { }
+        }
+        if (c == null && File.Exists(FilePath))
+        {
+            c = Parse(FilePath);
+            if (c == null)
+            {
+                var broken = Path.Combine(AppContext.BaseDirectory, $"glowforge.broken-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+                try { File.Copy(FilePath, broken, true); } catch { }
+                foreach (var b in Backups()) if ((c = Parse(b)) != null) { LoadProblem = $"glowforge.json couldn't be read, so the backup from {File.GetLastWriteTime(b):d MMM HH:mm} is used. The unreadable file is kept as {Path.GetFileName(broken)}."; break; }
+                LoadProblem ??= $"glowforge.json couldn't be read and there's no backup, so GlowForge starts with default settings. The unreadable file is kept as {Path.GetFileName(broken)}.";
+            }
+        }
+        c ??= new AppConfig { Version = CurrentVersion };
+        if (c.Version < CurrentVersion && File.Exists(FilePath)) Backup($"v{c.Version}-before-v{CurrentVersion}");
         if (c.Version < 1) { c.Fps = 60; c.Version = 1; }
+        if (c.Version < 2) c.Version = 2;   // v2 (Dec 2026): rules, playlist, curves, API, WLED; all new fields default safely
         if (c.Profiles.Count == 0) c.Profiles.AddRange(Defaults());
         foreach (var p in c.Profiles) foreach (var l in p.Layers) l.Bind();
         return c;
@@ -117,6 +168,7 @@ public sealed class AppConfig
     public void Save()
     {
         foreach (var p in Profiles) foreach (var l in p.Layers) l.Capture();
+        Backup(DateTime.Now.ToString("yyyyMMdd"));
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, Opts));
         File.Move(tmp, FilePath, true);
