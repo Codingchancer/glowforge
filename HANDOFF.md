@@ -1,157 +1,289 @@
-# GlowForge — handoff for the next developer
+# GlowForge: handoff
 
-GlowForge is a free replacement for SignalRGB. It is a .NET 10 WinForms app with its own USB, HID and I2C drivers, so it does not need OpenRGB. This file has everything you need to continue it with Claude Code.
+GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan control in one small .NET 10 WinForms app. It has its own USB, HID and I2C drivers, no OpenRGB, no account and no ads. The goal is to match every SignalRGB feature while being much lighter and faster; see `reports/SignalRGB deep dive for GlowForge.md`.
+
+This file is the complete state as of **20 Dec 2026**. Read all of it before you change anything.
 
 ---
 
-## 1. Setup (do this first)
+## 1. Rules (also in `CLAUDE.md`)
 
-**Requirements:** Windows 11, the .NET 10 SDK, and Claude Code (CLI or the desktop app).
+- **Follow the starter prompts in full.** Do every step a starter prompt below lists, and use every skill or command it names:
+  - **frontend-design** and **`/ui-design-review:review`** for UI work;
+  - **deep-research** for research.
 
-**Claude Code plugins to install** (in Claude Code run `/plugin`, or in the desktop app go to Settings → Plugins):
+  If one isn't loaded, say so and get it installed. A plugin installed mid-session only loads in a **new** session. Never quietly skip it.
+- **Never send 0xAA to the GPU RGB chip.** It writes to the card's flash.
+- **Close or restart GlowForge yourself**, without asking the user: `GlowForge.exe --exit`. It shuts down cleanly (fans back to BIOS, lights off) and also works on the admin copy. Use `Stop-Process` only if `--exit` fails.
+- **Before testing on real hardware**, make sure SignalRGB, iCUE, RGB Fusion and OpenRGB are closed.
+- **Don't break other features.** Check every UI change with a screenshot.
+- **Keep answers short.** The user is impatient and wants things done, not asked about. They get angry when steps are skipped, or when they're asked to do something Claude can do itself.
+- **Copy no OpenRGB code** (it is GPL). Protocol facts only.
+- **Don't use WinRing0** (Defender flags it) or LHM's "HAWK" driver.
 
-| Plugin | Why |
+---
+
+## 2. Setup for a new account
+
+**Requirements:**
+- Windows 11, the .NET 10 SDK, and Claude Code (CLI or desktop app).
+- The project is at `C:\Games\Claude code\glowforge`. It is a local git repo on branch `main`, with no remote.
+
+**Plugins to install first** (desktop app: Settings → Plugins; CLI: `/plugin`). Then start a **new** session so they load.
+
+| Plugin | Used for |
 |---|---|
-| **frontend-design** (Anthropic) | Visual direction for the UI redesign |
-| **UI Design Review** (UXKIN) | `/review` and `/polish` on screenshots of the app; UXKIN's own MCP server is optional |
-| **Design** (Anthropic, knowledge-work) | Design critique and accessibility review |
+| **frontend-design** (Anthropic) | Design plan and visual direction for any UI work |
+| **UI Design Review** (UXKIN) | `/ui-design-review:review` on screenshots after UI work |
+| **Design** (Anthropic) | Optional critique and accessibility review |
 
-The **deep-research** skill (built into Claude) was used for the reports in `reports/`. Use it again for new hardware.
+The **deep-research** skill is built into Claude. It produced everything in `reports/`.
 
-**Put this in a `CLAUDE.md` next to this file** so Claude follows the rules from day one:
+**Memory from the old account**, which the new one won't have:
+- Close GlowForge with `--exit` before rebuilds. Never ask the user to exit it from the tray.
+- Fan control needs admin, the SignalRGB service off, and PawnIO installed by its official installer (section 5).
+- Always use the skills this file names, and never skip a listed step.
 
-```md
-- Read HANDOFF.md first.
-- Never send 0xAA to the GPU RGB chip (it writes to the card's flash).
-- Never kill GlowForge with Stop-Process while it drives the GPU; close it normally (tray > Exit).
-- Close SignalRGB, iCUE, RGB Fusion and OpenRGB before testing on real hardware.
-- Fixes must not break other features. Check UI changes with a screenshot.
-- Keep answers short.
-```
+**Tools that worked here:**
+- Bash and PowerShell.
+- computer-use, to take screenshots of the non-admin window (`app_screenshot`) and drive it (`app_click` by `element_index`; the sidebar and player buttons are accessible buttons).
+- Subagents, for deep-research.
+
+**Admin windows can't be captured.** A non-admin tool can't screenshot or click an **elevated** GlowForge window (Windows UIPI). For your own screenshots, start a non-admin copy. For admin-only screens such as the fan cards, ask the user for a screenshot.
 
 ---
 
-## 2. Build and run
+## 3. Build, run, command line
 
 ```powershell
-cd glowforge
+cd "C:\Games\Claude code\glowforge"
+bin\Release\net10.0-windows10.0.22621.0\GlowForge.exe --exit   # close the running copy first; the exe is locked otherwise
 dotnet build -c Release
 bin\Release\net10.0-windows10.0.22621.0\GlowForge.exe
 ```
 
-- `GlowForge.exe --exit` closes a running copy cleanly (fans back to BIOS, lights off), even one running as admin.
-- `GlowForge.exe --probe` lists HID devices and the GPU's PCI IDs in `probe.txt` (read-only, safe). `--probe --gpu` also tests the GPU RGB handshake.
-- Settings are stored in `glowforge.json` next to the exe.
-- If no supported device is found, it shows demo devices, so the UI works on any PC.
-- It is not a git repo yet. Run `git init` first so changes can be undone.
+| Flag | What it does |
+|---|---|
+| `--exit` | Closes a running copy cleanly. It posts a registered window message, which UIPI lets through, so it reaches the admin copy too. |
+| `--minimized` | Starts in the tray. |
+| `--elevated-restart` | Used by "Restart as administrator". Waits up to 10 s for the old copy to release the single-instance mutex. |
+| `--probe` | Read-only and safe. Lists HID devices and the GPU's PCI IDs in `probe.txt`. |
+| `--probe --gpu` | Also tests the GPU RGB handshake. |
+| `--probe --gpu-scan` | Reads 0x71 on I2C ports 0–3, and sends the 0xAB handshake only where a read worked (never 0xAA). |
+
+**Files and fallback:**
+- Settings are in `glowforge.json` next to the exe; fan diagnostics are in `fans.log` next to the exe.
+- If no supported device is found, demo devices appear, so the UI works on any PC.
+
+**Start with Windows** is in the Settings menu.
+- As admin, it registers a scheduled task named `GlowForge`: highest privileges, runs at logon after a 10 s delay, no 3-day time limit, runs on battery.
+- Without admin, it falls back to the HKCU Run key.
+- **The task is registered on this PC now** and points at `bin\Release\…\GlowForge.exe`. Keep building to that path, or tick the option again.
 
 ---
 
-## 3. Target hardware (the PC it was built for)
+## 4. Target hardware (this PC)
 
-| Part | Details | Driver |
+| Part | Details | Code |
 |---|---|---|
-| Motherboard | Gigabyte B550 GAMING X V2, RGB chip ITE IT5702 (USB `048D:5702`) | `Drivers/GigabyteFusion2.cs` |
-| ARGB header D_LED1 | Phanteks XT Pro Ultra case: 4 × M25-140 fans, 12 LEDs each, chained = **48** | (same) |
-| ARGB header D_LED2 | Thermalright Peerless Assassin 120 SE ARGB: 2 fans on a splitter (mirrored) = **8** | (same) |
+| Motherboard | Gigabyte B550 GAMING X V2. RGB chip ITE IT5702 (USB `048D:5702`). Super I/O **ITE IT8688E** | `Drivers/GigabyteFusion2.cs`, `Engine/Fans.cs` |
+| D_LED1 | Phanteks XT Pro Ultra: 4 × M25-140 fans, 12 LEDs each, chained = **48** | |
+| D_LED2 | Thermalright Peerless Assassin 120 SE ARGB: 2 fans on a splitter (mirrored) = **8** | |
+| Fan headers | CPU Fan ~1140 RPM (the cooler); System Fan #1 ~680 and #3 ~690 (case fans); System Fan #2 and CPU Optional at 0 RPM (empty) | |
 | Keyboard | Corsair K70 RGB MK.2 (`1B1C:1B49`) | `Drivers/CorsairK70.cs` |
-| GPU | Gigabyte RTX 4070 SUPER Aero OC (PCI `10DE:2783`, subsystem `1458:4139`) | `Drivers/GigabyteGpu.cs` |
-| Logitech G devices | through Windows Dynamic Lighting (none found yet) | `Drivers/LampArrayDriver.cs` |
-| CPU | Ryzen 7 5700X3D | (sensor effect) |
+| GPU | Gigabyte RTX 4070 SUPER Aero OC (`10DE:2783`, subsystem `1458:4139`). RGB over NVAPI I2C at 0x71 | `Drivers/GigabyteGpu.cs` |
+| Logitech G | Through Windows Dynamic Lighting (none found yet) | `Drivers/LampArrayDriver.cs` |
+| CPU | Ryzen 7 5700X3D | |
 
-On a different PC, run `--probe` first and add drivers for the devices it lists.
+On another PC, run `--probe` first and add drivers for what it lists.
 
 ---
 
-## 4. Code map (about 4,300 lines)
+## 5. What works (status 20 Dec 2026)
+
+### Lighting
+
+Confirmed on the real hardware: the board, both ARGB headers, the keyboard and key ripples. The GPU worked earlier (see open problem 1).
+
+| What | Rate |
+|---|---|
+| Effects | ~60 FPS |
+| Keyboard | ~60 updates/s at ~11.7 ms |
+| Board + fans | ~59 updates/s at ~16 ms |
+
+- The board + fans rate needs the real LED counts, 48 + 8, set in Settings → ARGB LED counts.
+- The IT5702 takes ~4 ms per 64-byte packet and fits 19 LEDs per packet. SignalRGB sends the same packets.
+- One sender thread per driver.
+- The lights go off on sleep, and every device is set up again on wake.
+- A device that keeps failing is reported and rescanned.
+- Pause really pauses.
+
+### Fan control
+
+Confirmed on the real PC. LibreHardwareMonitorLib 0.9.6 with PawnIO finds the IT8688E and its 5 headers, each with RPM and control. GPU fans are left alone.
+
+**Each header gets a card with:**
+- a mode: BIOS curve, Fixed speed, or Temperature curve (CPU, GPU, hottest of both, or any sensor);
+- a "Never below" %;
+- a curve graph;
+- a 3 s spin test.
+
+All headers start on **BIOS curve**, and the user hasn't set any custom modes yet.
+
+**Requirements.** The Cooling page stays empty unless all three hold. If it's empty, read `fans.log` first.
+1. GlowForge runs **as admin**.
+2. The SignalRGB service is stopped. Its real name is `SignalRgb.Service`. The user set it to **Disabled**, but a SignalRGB update may turn it back on.
+3. PawnIO is installed with **its official installer**: `winget install --id namazso.PawnIO -e` (done; version 2.2.0). LHM only uses PawnIO when `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO` exists. A PawnIO driver that another app put in the driver store isn't enough.
+
+**Safety layer:**
+- Speed never goes below 20%.
+- A curve whose sensor is lost for 5 s goes to 100%.
+- Curves only lower the speed after a 3 °C drop.
+- Any LHM error hands every fan back to the BIOS and stops control.
+- The BIOS gets the fans back on exit, logoff and shutdown, unhandled exceptions (`EmergencyStop`) and sleep. Settings are re-applied after wake.
+- Control is refused while SignalRGB (or its service), FanControl, Gigabyte Control Center or SIV is running.
+- Discovery retries every 10 s while it finds nothing.
+
+### UI
+
+Redesigned and reviewed.
+
+**Look:**
+- Navy theme with a dark title bar.
+- Rounded cards, flat sliders and themed list selection.
+- The UI stays monochrome navy so the LEDs are the only saturated colour.
+- Labels are in sentence case, never ALL CAPS.
+
+**Layout:**
+- A left icon sidebar: Lighting, Cooling, and the Settings menu.
+- A profile bar.
+- A bottom player bar:
+  - the profile name;
+  - a one-line status, with per-device rates in its tooltip;
+  - previous, pause and next profile;
+  - brightness;
+  - a live strip of the real LED colours.
+
+**Accessibility:** the owner-drawn buttons work with the keyboard and with screen readers (`ClickableAccessible`).
+
+**How it was made:** built with frontend-design. `/ui-design-review:review` was then run and its top 4 findings were fixed.
+
+---
+
+## 6. Code map (~5,600 lines)
 
 ```
-Program.cs              entry: --probe, single-instance lock, --minimized
+Program.cs              flags (--probe, --exit, --elevated-restart, --minimized), single-instance mutex, crash hooks -> FanService.EmergencyStop
 Engine/
-  Canvas.cs             160x100 RGBA canvas, colours, bilinear sampling
+  Canvas.cs             160x100 RGBA canvas, bilinear sampling
   Effects.cs            19 effects (Solid, Rainbow, Plasma, Fire, Spectrum, Screen, Ripple, KeyGlow, System...)
-  Params.cs             effect settings (float/colour/bool/choice) + save/load
-  Devices.cs            RgbDevice, layout on the canvas (position, rotation, shape), LED positions
-  Profiles.cs           Layer, Profile (per-app auto switch), AppConfig (glowforge.json)
-  Inputs.cs             audio (WASAPI loopback + FFT), screen capture, NVML sensors, keyboard hook
-  LightEngine.cs        render loop (60 FPS), layers + blend modes, ONE SENDER THREAD PER DRIVER, blackout on exit, ARGB header test
+  Params.cs             effect settings (float/colour/bool/choice)
+  Devices.cs            RgbDevice + layout (position, rotation, shape), LED positions
+  Profiles.cs           Layer, Profile (auto-switch per app), AppConfig (glowforge.json; Fans = dictionary of FanSetting)
+  Inputs.cs             audio (WASAPI loopback + FFT), screen capture (GDI StretchBlt), NVML sensors, keyboard hook
+  LightEngine.cs        render loop (timeBeginPeriod + Sleep), layers + blend modes, a sender thread per driver, Sleep/Wake, DeviceFailed rescan
+  Fans.cs               FanService: LHM Computer, header discovery, modes, safety layer, fans.log
 Drivers/
-  Driver.cs             IRgbDriver: Detect, Send(device, colours), Flush, AlwaysSend, Close
-  Hid.cs                SetupAPI enumeration, overlapped HID read/write/feature reports
-  GigabyteFusion2.cs    IT5702: feature report 0xCC; per-LED packets 0x58/0x59, 19 LEDs each; onboard static 0x20 + commit 0x28
-  CorsairK70.cs         65-byte output reports, 3 colour planes, commit 07 28; 07 04 01 hands control back on close
-  GigabyteGpu.cs        NVAPI I2C at address 0x71, 5 zones, throttled to 80 ms, NEVER 0xAA
+  Driver.cs             IRgbDriver: Detect, bool Send (throws IOException on device failure), Flush
+  Hid.cs                SetupAPI enumeration, overlapped HID I/O
+  GigabyteFusion2.cs    IT5702: feature report 0xCC; per-LED 0x58/0x59 (19 LEDs/packet), 0x34 LED-count class, 0x32 effect off, 0x20/0x28 onboard zones
+  CorsairK70.cs         65-byte output reports, 3 colour planes, commit 07 28; 07 04 01 hands control back
+  GigabyteGpu.cs        NVAPI I2C 0x71, 5 zones, 80 ms throttle, NEVER 0xAA
   LampArrayDriver.cs    Windows.Devices.Lights.LampArray
-  Probe.cs              --probe output
+  Probe.cs              --probe / --gpu / --gpu-scan
 OpenRgb/OrgbClient.cs   optional OpenRGB SDK client (off by default)
-UI/                     MainForm (top bar, device list, canvas, layers, settings menu, tray), CanvasView, ParamPanel, Theme
-reports/ + research_notes/   research done so far (read these)
+UI/
+  MainForm.cs           shell: sidebar, lighting page, player bar, settings and tray menus, hotkeys, power events, --exit message
+  Controls.cs           RoundPanel, NavButton, IconButton, PillButton, Slider, LedStrip, ThemedCheckedList, ClickableAccessible
+  Theme.cs              palette, fonts, Round(), DarkTitle (DWM attributes 20/33/34/35/36)
+  CanvasView.cs         layout canvas
+  ParamPanel.cs         effect settings
+  CoolingPanel.cs       fan cards and curve graph
+  Startup.cs            "Start with Windows" scheduled task
+reports/                3 research reports (read the deep dive first)
+research_notes/         the notes behind them
 ```
 
-The drivers were written from protocol facts in the OpenRGB documentation. **No OpenRGB code was copied**, because OpenRGB is GPL. Keep it that way.
+Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightness.
 
 ---
 
-## 5. Current status (20 Dec 2026)
+## 7. Open problems and known gaps
 
-**Confirmed working on the real hardware:** board, both ARGB headers, keyboard, GPU, key ripples.
+1. **The GPU RGB chip isn't answering.** After several force-kills, NVAPI returned -1 on every read and write. A full shutdown with the power off for ~10 s should reset it, but **it has not been checked since**. Run `--probe --gpu-scan` and confirm before you touch `GigabyteGpu.cs`.
+2. **There is no fan watchdog.** If GlowForge is hard-killed, the fans stay at their last software speed until reboot. This is the top safety item.
+3. **There is no fan calibration** (each fan's real start and stall speed).
+4. **Leftovers from the UI review:**
+   - The Effect settings card clips its last slider and uses the light Windows scrollbar.
+   - Device names are cut off, with no tooltip.
+   - The profile toolbar still has a native combo box and square buttons, and Delete looks the same as Rename.
+   - The screen flashes when switching pages.
+   - Canvas labels are crowded.
 
-**Speed:**
-- Effects render at 59 FPS.
-- The keyboard updates about 60 times a second, and the board plus fans about 59. That rate needs the real LED counts (48 and 8). With the 60 + 60 fallback it was only 31.
-- The board chip takes about 4 ms per 64-byte packet and needs one packet per 19 LEDs. SignalRGB sends the same packets and has no trick to go faster.
-
-**Known problem:** after GlowForge was force-killed several times, the GPU RGB chip stopped answering. NVAPI returns -1 on every read and write. A full shutdown (not a restart) with the power off for about 10 seconds should reset it. Check with `--probe --gpu`.
-
-**Not done:** an installer.
-
-### Update (20 Dec 2026, later the same day)
-
-- **Git:** the folder is a git repo now (`main`), with `.gitignore` (bin, obj, probe.txt, glowforge.json) and `CLAUDE.md`.
-- **Fan control (built, not yet tested on the real fans):** `Engine/Fans.cs` + `UI/CoolingPanel.cs`, reached with the **Cooling** button in the top bar. It uses LibreHardwareMonitorLib 0.9.6 with PawnIO, and only the board's Super I/O headers (GPU fans left alone). Each header has a card with BIOS curve / fixed speed / temperature curve (CPU, GPU, hottest of both, or any sensor), a minimum %, a live chart and a 3 s spin test.
-- **Fan safety layer:** every header starts on **BIOS curve**, so nothing changes until you pick a mode. Speeds never go below 20%. A curve whose sensor is lost for 5 s goes to 100%. Curves only lower the speed after a 3 °C drop. Any LHM error hands every fan back to the BIOS and stops control. The BIOS gets the fans back on exit, logoff and shutdown, unhandled exceptions and sleep, and settings are re-applied after wake. Control is refused while SignalRGB (or its service), FanControl or Gigabyte Control Center runs.
-- **Admin:** fan control needs administrator rights (PawnIO). The Cooling page has a "Restart as administrator" button (`--elevated-restart`). "Start with Windows" still starts without admin, so fans stay on the BIOS curve after boot. A scheduled task that runs with highest privileges would fix that.
-- **Lighting fixes:** lights go off on sleep and every device is set up again on wake. The status bar's per-device rate now counts only frames that really reached the device. A device that keeps failing is reported and rescanned. "Pause lighting" really pauses now, and the Rescan crashes are fixed.
-- **GPU:** `GlowForge.exe --probe --gpu-scan` reads 0x71 on I2C ports 0–3 and sends the 0xAB handshake only where a read worked (never 0xAA). Run it after the power-off reset if the GPU still doesn't answer.
-- **Fan control confirmed on the real PC:** LHM finds the Super I/O chip as **ITE IT8688E** with 5 headers (CPU Fan, System Fan #1–#3, CPU Optional Fan), each with RPM and control. It needs (a) GlowForge running as admin, (b) the SignalRGB service stopped (its real name is `SignalRgb.Service`, set to Auto, so it returns after a reboot) and (c) PawnIO installed with **its official installer** (`winget install --id namazso.PawnIO -e`). A PawnIO driver that another app put in the driver store isn't enough: LHM only uses PawnIO when `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO` exists. `fans.log` next to the exe shows what LHM found.
-- **UI redesign, first pass (commit ed23b8b):** navy theme from section 6, a left icon sidebar (Lighting, Cooling, Settings), a bottom player bar (profile name, status, previous/pause/next profile, brightness, and a thin live strip of the real LED colours), rounded cards, flat sliders (`UI/Controls.cs`) and a dark title bar. It was built with the frontend-design skill. **`/ui-design-review:review` has not been run yet**, because the plugin was installed mid-session and loads only in a new session. Not done yet: the Effects card-grid page, the Devices page and owner-drawn list highlights (lists still use the Windows blue selection).
-- **`/ui-design-review:review` run (20 Dec 2026):** fixed the Windows-blue list selection (`ThemedCheckedList`), the dead Selected-device controls (hidden until a device is picked), the bare Cooling page without admin (card + rounded `PillButton`) and the two-line player-bar status (one line; per-device rates in its tooltip). **Still open from the review:** Effect settings card clips the last slider and uses the light Windows scrollbar; device names cut off with no tooltip; profile toolbar has the native combo arrow, square buttons and an un-styled Delete; a repaint flash when switching pages; crowded canvas labels ("IT570…"). Keyboard focus order wasn't checked.
-- **Still open:** fan calibration (finding each fan's real stall speed), a watchdog for a hard kill (if the process is killed, the fans stay at their last speed until reboot), a monitoring page, the UI redesign.
+   Not checked after the redesign: keyboard focus order, the Settings menu, the tray and the hotkeys.
+5. **Not built yet:** an Effects card-grid page, a Devices page, an LED-level layout editor, a Monitoring page, automation rules, game integrations, a REST API and an installer.
+6. **Engine upgrades from the research:**
+   - `LightEngine.cs` uses `timeBeginPeriod(1)` + `Sleep`. Move it to a high-resolution waitable timer.
+   - Screen capture uses GDI `StretchBlt`. Move it to Windows.Graphics.Capture with GPU downscaling.
+   - Key effects use `WH_KEYBOARD_LL`. Consider Raw Input.
+   - Devices are re-sent even when their colours didn't change. Send only on change, so a static colour costs ~0% CPU.
 
 ---
 
-## 6. What to build next (from `reports/SignalRGB features and fan control.md`)
+## 8. Roadmap (from `reports/SignalRGB deep dive for GlowForge.md`)
 
-1. **Fan control**, which SignalRGB can't do on Gigabyte boards.
-   - Use **LibreHardwareMonitorLib 0.9.6** (NuGet, MPL-2.0) with the **PawnIO** driver. It is signed and already installed on the target PC, but stopped.
-   - Do **not** use WinRing0 (Defender flags it) or LHM's new "HAWK" driver (too new).
-   - The board has 1 ITE Super I/O chip (probably IT8688E) with 5 controllable fan headers: CPU, SYS1–3, CPU_OPT.
-   - It needs admin rights.
-2. **Fan safety layer, shipped together with #1:**
-   - Call `SetDefault()` to hand control back to the BIOS on exit, logoff and unhandled exceptions.
-   - Re-apply settings after sleep.
-   - Keep the speed at 20–30% or more.
-   - Go to 100% or back to BIOS control if a sensor fails.
-   - Add a "spin test" so the user can name which fan sits on which header.
-3. **Lights off** on sleep, shutdown and display off (SignalRGB doesn't have this).
-4. **Monitoring page** (CPU and GPU temperatures, fan speeds).
-5. Automation rules (trigger → action), effect playlist, per-device colour calibration, local REST API (for Stream Deck or a phone remote), game hooks (CS2 GSI, the LoL client API), WLED and Hue.
+- **Phase 0, measure and harden:**
+  - An A/B benchmark against SignalRGB on this PC: idle CPU, RAM over 24–72 h, 1% lows in games, HID packets per second.
+  - The fan watchdog.
+  - Change-only sending.
+  - Waitable-timer frame pacing.
+- **Phase 1, UI shell:**
+  - An Effects grid with live mini-previews.
+  - A Devices page.
+  - A layout editor that shows real LED dots, with box-select for zones and identify/pulse.
+  - Per-device colour in 2 clicks.
+  - The review leftovers from section 7.
+- **Phase 2, cooling:**
+  - FanControl-style curves: mix (max/min/avg), trigger, flat, sync, step up/down, start/stop %, hysteresis.
+  - Calibration.
+  - A Monitoring page.
+- **Phase 3, automation:** rules (trigger → action), power and idle rules, playlists.
+- **Phase 4, inputs:**
+  - Windows.Graphics.Capture for the screen.
+  - Beat detection.
+  - Official game APIs (CS2/Dota GSI, LoL Live Client).
+  - Chroma emulation as a research spike.
+- **Phase 5, connect:**
+  - A local REST API and MCP.
+  - An OpenRGB SDK server and client (localhost only).
+  - A LampArray ambient app.
+  - WLED/E1.31 and Hue.
+- **Phase 6, ship:**
+  - Effect files.
+  - Optional HTML effects (WebView2, opt-in, loaded only when used).
+  - Settings migration and rollback.
+  - An installer.
 
-**UI redesign plan** (details in `research_notes/SignalRGB features and fan control/ui_design.md`):
-- Navy theme: background `#0D1323`, cards `#1D2644`, accent `#5664B1`, 8 px rounded corners.
-- Dark title bar via `DwmSetWindowAttribute(20)`. Skip Mica; it breaks WinForms child controls.
-- Left icon sidebar (Segoe Fluent Icons): Lighting, Effects, Devices, Cooling, Monitoring, Settings.
-- Bottom "now playing" bar: effect name, pause, brightness, profile.
-- Effects page as a card grid with small live previews. Animate only visible cards.
-- Cooling page in FanControl style: one card per fan and per curve.
-- Keep it compact and use little RAM. SignalRGB is criticised for 2–5 GB of RAM, ads and paywalls.
+**Why users would switch:**
+- Fan control and monitoring are free.
+- No account and no ads.
+- Tiny RAM use and near-zero idle CPU.
+- Fans that never get stuck.
+- Lights off on sleep.
+- Editing in one workspace.
 
 ---
 
-## 7. Starter prompt for Claude Code
+## 9. Starter prompts for the new account
 
-> Read HANDOFF.md and the two files in reports/. Then add fan control to GlowForge using LibreHardwareMonitorLib 0.9.6 with PawnIO, including the safety layer from section 6.2, on a new "Cooling" page. Don't change the lighting drivers. Build it, run it, and show me a screenshot.
+Phase 0:
 
-For the UI:
+> Read HANDOFF.md and `reports/SignalRGB deep dive for GlowForge.md`. Do Phase 0: add the fan watchdog, change-only sending and waitable-timer frame pacing to GlowForge without changing the lighting protocols. Measure idle CPU, RAM and update rates before and after. Close GlowForge with --exit yourself, build it, run it, and show me screenshots and the numbers.
 
-> Use the frontend-design skill and the UI plan in HANDOFF.md section 6 to redesign GlowForge's main window. Keep all features working. Take a screenshot after each step, and run /ui-design-review:review on the result.
+UI work (any phase):
+
+> Use the frontend-design skill and HANDOFF.md sections 5–8 to build <page> in GlowForge's current navy design. Keep all features working. Take a screenshot after each step, run /ui-design-review:review on the result and fix its top findings.
+
+Research:
+
+> Use the deep-research skill on <topic> and save the report in reports/.

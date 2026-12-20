@@ -1,6 +1,8 @@
-- Read HANDOFF.md first. Do every step its starter prompts list and use every skill or command they name (frontend-design and /ui-design-review:review for UI work, deep-research for hardware research). If one isn't available, say so and get it installed; never skip it.
+- Read HANDOFF.md first (all of it). Do every step its starter prompts list and use every skill or command they name: frontend-design and /ui-design-review:review for UI work, deep-research for research. If one isn't available, say so and get it installed (new plugins load only in a new session); never skip it.
 - Never send 0xAA to the GPU RGB chip (it writes to the card's flash).
 - Close or restart GlowForge yourself, without asking the user: run `GlowForge.exe --exit` (clean shutdown: fans back to BIOS, lights off; also closes the admin copy). Use Stop-Process only if --exit fails.
 - Close SignalRGB, iCUE, RGB Fusion and OpenRGB before testing on real hardware.
 - Fixes must not break other features. Check UI changes with a screenshot.
-- Keep answers short.
+- No OpenRGB code (GPL); protocol facts only. No WinRing0, no LHM "HAWK" driver.
+- Commit each finished change to git (`main`) with a clear message.
+- Keep answers short. Do things rather than asking the user to do them.
