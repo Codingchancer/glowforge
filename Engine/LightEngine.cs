@@ -276,6 +276,7 @@ public sealed class LightEngine : IDisposable
         if (identifyReq != null) { identifying = identifyReq; identifyUntil = t + 3.2; identifyReq = null; }
         if (identifying != null && t > identifyUntil) { identifying = null; dirty = true; }
         float pulse = identifying == null ? 0 : 0.25f + 0.75f * (0.5f + 0.5f * MathF.Cos((float)(identifyUntil - t) * MathF.PI * 2.5f));
+        bool anyExternal = false;
         foreach (var d in Devices)
         {
             float b = gb * d.Layout.Brightness * (d.Layout.Enabled ? 1 : 0);
@@ -298,6 +299,17 @@ public sealed class LightEngine : IDisposable
                 d.Out[i] = (uint)(r | (g << 8) | (bl << 16));
             }
             if (identifying == null) ApplyZones(d, b);
+            if (d.External is { } ext && identifying == null)
+            {
+                anyExternal = true;
+                for (int i = 0; i < d.LedCount && i < ext.Length; i++)
+                {
+                    uint e = ext[i];
+                    int r = Rgba.Byte((e & 0xFF) / 255f * b), g = Rgba.Byte(((e >> 8) & 0xFF) / 255f * b), bl = Rgba.Byte(((e >> 16) & 0xFF) / 255f * b);
+                    d.Shown[i] = Color.FromArgb(r, g, bl);
+                    d.Out[i] = (uint)(r | (g << 8) | (bl << 16));
+                }
+            }
         }
         if (TestHeaders) RenderHeaderTest(t);
 
@@ -315,7 +327,7 @@ public sealed class LightEngine : IDisposable
         }
         if (dirty) FrameVersion++;
 
-        if (TestHeaders || identifying != null) return true;
+        if (TestHeaders || identifying != null || anyExternal) return true;
         foreach (var l in Active.Layers)
             if (l.Enabled && l.Opacity > 0 && !l.Effect.Still) return true;
         return false;

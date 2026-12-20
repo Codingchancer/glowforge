@@ -32,6 +32,7 @@ public sealed class RgbDevice
     public string ShortName;            // what the device is called in lists; Name stays the full product name
     public string Port;                 // where it is plugged in, e.g. "D_LED1 header"
     public bool IsDemo;
+    public volatile uint[] External;    // colours set by another app through the OpenRGB SDK server (held while it's connected)
     public readonly List<Zone> Zones = new();
     public readonly List<string> LedNames = new();
 

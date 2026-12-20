@@ -174,6 +174,7 @@ sealed class MainForm : Form, IApiHost
         eng.Start();
         fans.Start();
         StartApi();
+        StartOrgbServer();
         if (AppConfig.LoadProblem is { } problem)
             HandleCreated += (_, _) => BeginInvoke(() => tray.ShowBalloonTip(8000, "GlowForge settings", problem, ToolTipIcon.Warning));
         frameTimer.Start();
@@ -567,6 +568,13 @@ sealed class MainForm : Form, IApiHost
             Dialog.Okay(this, "Game events", msg, "OK");
         };
         m.Opening += (_, _) => cs2.Text = GameInput.GamesSetUp ? "Games are set up for the Game Events effect (set up again)" : "Set up CS2 and Dota 2 for the Game Events effect";
+        var share = new ToolStripMenuItem("Share devices with OpenRGB apps (port 6742)") { CheckOnClick = true };
+        share.Click += (_, _) => { cfg.OrgbServer = share.Checked; MarkDirty(); StartOrgbServer(); };
+        m.Opening += (_, _) =>
+        {
+            share.Checked = cfg.OrgbServer;
+            share.Text = $"Share devices with OpenRGB apps (port {cfg.OrgbServerPort})" + (orgb?.Clients > 0 ? $" · {orgb.Clients} connected" : "");
+        };
         var apiItem = new ToolStripMenuItem("Local API for scripts and AI assistants") { CheckOnClick = true };
         apiItem.Click += (_, _) => { cfg.ApiEnabled = apiItem.Checked; MarkDirty(); StartApi(); };
         var apiCopy = new ToolStripMenuItem("Copy API address and token");
@@ -577,7 +585,7 @@ sealed class MainForm : Form, IApiHost
         };
         m.Opening += (_, _) => { apiItem.Checked = cfg.ApiEnabled; apiCopy.Visible = cfg.ApiEnabled && api != null; };
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, apiItem, apiCopy, new ToolStripSeparator(), keys });
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }
@@ -1243,6 +1251,25 @@ sealed class MainForm : Form, IApiHost
     // ---------------- local API ----------------
 
     LocalApi api;
+    OrgbServer orgb;
+
+    void StartOrgbServer()
+    {
+        orgb?.Dispose(); orgb = null;
+        if (!cfg.OrgbServer) return;
+        if (cfg.UseOpenRgb && cfg.Port == cfg.OrgbServerPort && cfg.Host is "127.0.0.1" or "localhost")
+        {
+            Dialog.Okay(this, "Share devices", $"GlowForge also uses OpenRGB on port {cfg.Port}, so it can't share its own devices on that port. Turn off \u201CAlso use OpenRGB\u201D or change OrgbServerPort in glowforge.json.", "OK");
+            cfg.OrgbServer = false; MarkDirty();
+            return;
+        }
+        orgb = new OrgbServer(eng, cfg.OrgbServerPort);
+        if (!orgb.Start())
+        {
+            Dialog.Okay(this, "Share devices", $"Port {cfg.OrgbServerPort} is taken (is OpenRGB's own server running?): {orgb.Error}", "OK");
+            orgb = null;
+        }
+    }
 
     void StartApi()
     {
@@ -1291,6 +1318,7 @@ sealed class MainForm : Form, IApiHost
         if (shutDown) return;
         shutDown = true;
         api?.Dispose();
+        orgb?.Dispose();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionEnding -= OnSessionEnding;
         fans.Dispose();
