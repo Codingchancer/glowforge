@@ -210,6 +210,7 @@ public sealed class ScreenInput : IDisposable
 {
     public const int W = 64, H = 36;
     DuplicationCapture dupl;
+    readonly Rgba[] grabBuf = new Rgba[W * H];
     long dupRetry;
     public static volatile string Method = "";
     readonly Rgba[] px = new Rgba[W * H];
@@ -247,7 +248,9 @@ public sealed class ScreenInput : IDisposable
             if (dupl != null)
             {
                 bool ok;
-                lock (l) { try { ok = dupl.Grab(px, W, H); } catch { ok = false; } }
+                // grab outside the lock: AcquireNextFrame waits up to 30 ms on a still screen
+                try { ok = dupl.Grab(grabBuf, W, H); } catch { ok = false; }
+                if (ok) lock (l) Array.Copy(grabBuf, px, px.Length);
                 if (ok) { Method = "Desktop Duplication"; Thread.Sleep(16); continue; }
                 dupl.Dispose(); dupl = null;
                 dupRetry = Environment.TickCount64 + 1000;

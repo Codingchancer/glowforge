@@ -1076,6 +1076,10 @@ sealed class MainForm : Form, IApiHost
     {
         var exe = Foreground.ExeName();
         if (exe != null && !exe.Equals("GlowForge", StringComparison.OrdinalIgnoreCase)) lastExe = exe;   // GlowForge in front changes nothing
+        // without admin, sensors are read only on demand: keep them coming while a temperature rule needs them
+        bool tempRule;
+        lock (cfg) tempRule = cfg.Rules.Any(x => x.Enabled && x.Trigger == "Temp");
+        if (tempRule) Interlocked.Exchange(ref fans.WatchUntil, Environment.TickCount64 + 5000);
         var r = auto.Evaluate(lastExe, DateTime.Now);
 
         float b = r.Brightness ?? float.NaN;

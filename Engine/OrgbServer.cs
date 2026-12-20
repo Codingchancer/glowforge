@@ -23,6 +23,7 @@ public sealed class OrgbServer : IDisposable
     public string Error { get; private set; }
     int clients;
     public int Clients => clients;
+    readonly List<TcpClient> open = new();
 
     public OrgbServer(LightEngine engine, int port)
     {
@@ -52,6 +53,7 @@ public sealed class OrgbServer : IDisposable
     void Serve(TcpClient c)
     {
         Interlocked.Increment(ref clients);
+        lock (open) open.Add(c);
         var touched = new HashSet<RgbDevice>();
         uint proto = 0;
         try
@@ -61,7 +63,7 @@ public sealed class OrgbServer : IDisposable
             var head = new byte[16];
             while (run)
             {
-                if (!ReadAll(ns, head)) break;
+                if (!ReadAll(ns, head) || !run) break;
                 if (head[0] != 'O' || head[1] != 'R' || head[2] != 'G' || head[3] != 'B') break;
                 uint dev = BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(4));
                 uint id = BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(8));
@@ -133,13 +135,16 @@ public sealed class OrgbServer : IDisposable
             foreach (var d in touched) d.External = null;   // the client is gone: GlowForge's own lighting comes back
             eng.Touch();
             Interlocked.Decrement(ref clients);
+            lock (open) open.Remove(c);
             try { c.Dispose(); } catch { }
         }
     }
 
     List<RgbDevice> Snapshot() { lock (eng.Sync) return eng.Devices.ToList(); }
     RgbDevice Device(uint i) { var l = Snapshot(); return i < l.Count ? l[(int)i] : null; }
-    static uint[] Current(RgbDevice d) => d.External is { } e && e.Length == d.LedCount ? (uint[])e.Clone() : (uint[])d.Out.Clone();
+    // a client's first partial update starts from black: d.Out already has GlowForge's brightness in it,
+    // and External is scaled by brightness again when it's shown
+    static uint[] Current(RgbDevice d) => d.External is { } e && e.Length == d.LedCount ? (uint[])e.Clone() : new uint[d.LedCount];
 
     void Set(RgbDevice d, uint[] ext, HashSet<RgbDevice> touched)
     {
@@ -230,6 +235,7 @@ public sealed class OrgbServer : IDisposable
     {
         run = false;
         try { listener.Stop(); } catch { }
+        lock (open) { foreach (var c in open) try { c.Close(); } catch { } open.Clear(); }
         List<RgbDevice> devs;
         lock (eng.Sync) devs = eng.Devices.ToList();
         foreach (var d in devs) d.External = null;
