@@ -482,6 +482,7 @@ sealed class CoolingPanel : Panel
                 : cal == null ? "Not calibrated. Calibrating lets the floor follow this fan instead of a flat 20%."
                 : cal.NoFan ? $"No fan turned on this header ({cal.When})."
                 : cal.NoControl ? "This fan keeps its speed whatever GlowForge sets. Check the header's DC/PWM mode in the BIOS."
+                : cal.StopPct <= 0 ? $"Never stops: still {cal.RpmAt(0):0} RPM at 0% (the board keeps a minimum). {cal.MaxRpm:0} RPM at full speed. ({cal.When})"
                 : $"Turns down to {cal.StopPct:0}%, starts at {cal.StartPct:0}%. {cal.MaxRpm:0} RPM at full speed. ({cal.When})";
             calChart.Cal = mine ? null : cal is { NoFan: false, NoControl: false } ? cal : null;
             calChart.Live = mine ? run.Table.ToList() : null;

@@ -7,7 +7,7 @@ This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1
 **Where things stand right now:**
 - Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED, E1.31 and the OpenRGB SDK server are done. Phase 6 (ship): settings safety, profile files and a portable release zip are done (section 8). Tests: `cd tests; dotnet test` (15 pass).
 - **Waiting for the user** (each needs a UAC prompt, a download, hardware or a button press):
-  1. `tools/fantest.ps1` as admin after the Phase 2 `Engine/Fans.cs` changes, then a real fan calibration.
+  1. ~~fantest + calibration~~ done 2026-12-20: fantest PASS on all 4 kill paths. Calibrated: CPU Fan never stops (292 RPM at 0%, 1487 max), System Fan #1 stops below 5% (1461 max), System Fan #3 stops below 5% (1471 max). Fan #2 has no fan; CPU Optional skipped (may be a pump).
   2. GPU RGB scan after a full power-off (unchanged from before).
   3. Try the Game Events effect in a real CS2/Dota 2/League match (Settings › Set up CS2 and Dota 2 first).
   4. An installer: Inno Setup or WiX is a download; MSIX needs a signing certificate.
