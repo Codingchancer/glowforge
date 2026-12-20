@@ -5,7 +5,15 @@ GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan 
 This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1. Read all of it before you change anything.
 
 **Where things stand right now:**
-- Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED and the OpenRGB SDK server are done. Phase 6 (ship): settings safety and a portable release zip are done (section 8). Next: effect files, an installer, E1.31/Hue, Chroma via RazerSdkReader.
+- Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED, E1.31 and the OpenRGB SDK server are done. Phase 6 (ship): settings safety, profile files and a portable release zip are done (section 8). Tests: `cd tests; dotnet test` (15 pass).
+- **Waiting for the user** (each needs a UAC prompt, a download, hardware or a button press):
+  1. `tools/fantest.ps1` as admin after the Phase 2 `Engine/Fans.cs` changes, then a real fan calibration.
+  2. GPU RGB scan after a full power-off (unchanged from before).
+  3. Try the Game Events effect in a real CS2/Dota 2/League match (Settings › Set up CS2 and Dota 2 first).
+  4. An installer: Inno Setup or WiX is a download; MSIX needs a signing certificate.
+  5. Hue: pairing needs the bridge's link button; the Entertainment API needs DTLS.
+  6. Chroma: install Razer's Chroma SDK Core to test RazerSdkReader (see the report) before building UI for it.
+  7. Artemis or another OpenRGB-protocol app against Settings › Share devices.
 - The running copy is the real build in `bin\Release\…` (started without admin on 20 Dec 2026, settings migrated to v2 with a backup in `backups\`).
 - The user asked (20 Dec 2026) to go through all phases in one run until the 5-hour usage reached 98%, without asking them anything while they were away.
 - **Phase 2 still needs `tools/fantest.ps1` run as admin** (one UAC prompt, the user was away) and a real calibration run on the fans. Both need admin, so the user has to approve the prompt.
@@ -305,9 +313,10 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
   - **Local REST API and MCP: done** (`a1276bf`). `Engine/Api.cs`: http://localhost:47330/api/v1 (state, sensors, fans; POST profile, profile/next, brightness, pause), off by default, Bearer token `ApiToken` in glowforge.json, requests with an Origin header refused. `Engine/Mcp.cs`: `GlowForge.exe --mcp`. Fans are read only by design.
   - **WLED: done** (`301ac63`, `Drivers/Wled.cs`): Settings › WLED devices; DDP over UDP 4048. Tried only against a fake controller (`scratchpad/fakewled.py` pattern: HTTP /json/info + UDP listener).
   - **OpenRGB SDK server: done** (`e581083`, `Engine/OrgbServer.cs`): Settings › Share devices with OpenRGB apps, 127.0.0.1:6742, protocol 0–4; client colours go to `RgbDevice.External` until it disconnects. Refuses the port GlowForge itself uses as an OpenRGB client. Tested with GlowForge's own `OrgbClient`, not yet with Artemis.
-  - Left: E1.31, Hue (Entertainment API needs DTLS), LampArray ambient role (needs package identity, see the Chroma report).
+  - **E1.31: done** (`1fb6694`, `Drivers/E131.cs`): Settings › E1.31 devices, `host:universe:LEDs`, 170 LEDs per universe. Tested against a fake receiver.
+  - Left: Hue (needs the user to press the bridge button; Entertainment API needs DTLS), LampArray ambient role (needs package identity, see the Chroma report).
 - **Phase 6, ship:**
-  - Effect files.
+  - **Profile files: done** (`bdd864b`): Share button in the profile bar → save/add `.glowforge-profile` (layers + effect settings, no app list); unknown effects are left out with a note.
   - Optional HTML effects (WebView2, opt-in, loaded only when used).
   - **Settings migration and rollback: done** (`9aab3bb`): `AppConfig.CurrentVersion` 2; an unreadable glowforge.json is kept as `glowforge.broken-*.json` and the newest good backup is used (tray balloon); `backups\` daily + before each migration, 14 kept; Settings › Restore settings from a backup (via `glowforge.restore.json` + restart).
   - **Release zip: done** (`abe5376`): `tools\publish.ps1` → `dist\GlowForge-<date>.zip` (framework-dependent ~9 MB, `-SelfContained` option), includes GlowForgeFanGuard.exe (the csproj copied it on build only before).
