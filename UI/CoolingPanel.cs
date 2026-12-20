@@ -46,18 +46,26 @@ sealed class CoolingPanel : Panel
 
         cards.Layout += (_, _) =>
         {
-            // as many 330 px columns as fit, then stretch them so no empty strip is left before the curves
-            var list = cards.Controls.OfType<Card>().ToList();
-            if (list.Count > 0)
-            {
-                const int minW = 330, gap = 12;
-                int avail = cards.ClientSize.Width - cards.Padding.Horizontal;
-                int cols = Math.Clamp((avail + gap) / (minW + gap), 1, list.Count);
-                int w = Math.Clamp(avail / cols - gap - 1, minW, 480);
-                foreach (var c in list) c.SetWidth(w);
-            }
+            // Stretching re-lays out every control in every card, far too slow to do at each step of a window drag:
+            // while the user drags, the cards keep their width and only re-flow; they stretch once on release.
+            if (!resizing) Stretch();
             int h = cards.GetPreferredSize(new Size(cards.Width, 0)).Height;
             if (cards.Height != h) cards.Height = h;
+        };
+        HandleCreated += (_, _) =>
+        {
+            if (FindForm() is not { } f) return;
+            f.ResizeBegin += (_, _) => resizing = true;
+            f.ResizeEnd += (_, _) =>
+            {
+                resizing = false;
+                if (!Visible) return;
+                // one stretch with drawing off, then one repaint, so the cards don't flicker through in-between sizes
+                SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+                try { cards.SuspendLayout(); Stretch(); cards.ResumeLayout(true); }
+                finally { SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero); }
+                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);
+            };
         };
         Controls.Add(new ScrollPanel(cards) { Dock = DockStyle.Fill });
         Controls.Add(BuildCurves());
@@ -76,6 +84,24 @@ sealed class CoolingPanel : Panel
             if (Visible) { RefreshView(); tick.Start(); } else tick.Stop();
         };
     }
+
+    bool resizing;
+
+    // as many 330 px columns as fit, then stretch them so no empty strip is left before the curves
+    void Stretch()
+    {
+        var list = cards.Controls.OfType<Card>().ToList();
+        if (list.Count == 0) return;
+        const int minW = 330, gap = 12;
+        int avail = cards.ClientSize.Width - cards.Padding.Horizontal;
+        int cols = Math.Clamp((avail + gap) / (minW + gap), 1, list.Count);
+        int w = Math.Clamp(avail / cols - gap - 1, minW, 480);
+        foreach (var c in list) c.SetWidth(w);
+    }
+
+    const int WM_SETREDRAW = 0x000B;
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr rgn, uint flags);
 
     public Func<bool> MonitoringVisible;
     FlowLayoutPanel buttonRow;
