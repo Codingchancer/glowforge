@@ -25,6 +25,8 @@ sealed class MainForm : Form
     readonly Label devName = new() { AutoSize = false, Height = 36, Dock = DockStyle.Fill, Tag = "dim" };
     readonly ComboBox shapeBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     readonly Slider devBright = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
+    FlowLayoutPanel shapeRow;
+    Label devBrightLabel;
     readonly ThemedCheckedList layerList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     readonly Slider opacityBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
     readonly ComboBox blendBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
@@ -163,7 +165,7 @@ sealed class MainForm : Form
         t.Controls.Add(Theme.Header("Selected device"));
         t.Controls.Add(devName);
 
-        var shapeRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+        shapeRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
         shapeBox.Items.AddRange(new object[] { "Auto", "Line", "Ring" });
         shapeRow.Controls.Add(new Label { Text = "Shape", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
         shapeRow.Controls.Add(shapeBox);
@@ -172,7 +174,8 @@ sealed class MainForm : Form
         shapeRow.Controls.Add(rot);
         t.Controls.Add(shapeRow);
 
-        t.Controls.Add(new Label { Text = "Device brightness", AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
+        devBrightLabel = new Label { Text = "Device brightness", AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
+        t.Controls.Add(devBrightLabel);
         t.Controls.Add(devBright);
 
         var arrange = new Button { Text = "Auto-arrange all devices", Dock = DockStyle.Fill, Height = 28, Margin = new Padding(0, 8, 0, 0) };
@@ -184,7 +187,13 @@ sealed class MainForm : Form
             AutoSize = false, Height = 52, Dock = DockStyle.Fill, Tag = "dim", Margin = new Padding(0, 8, 0, 0),
         });
 
-        for (int i = 0; i < t.Controls.Count; i++) t.RowStyles.Add(new RowStyle(i == 1 ? SizeType.Percent : SizeType.AutoSize, 100));
+        // Pin every control to its row: rows that are hidden and shown again would otherwise be re-flowed out of order.
+        t.RowCount = t.Controls.Count;
+        for (int i = 0; i < t.Controls.Count; i++)
+        {
+            t.RowStyles.Add(new RowStyle(i == 1 ? SizeType.Percent : SizeType.AutoSize, 100));
+            t.SetCellPosition(t.Controls[i], new TableLayoutPanelCellPosition(0, i));
+        }
 
         deviceList.ItemCheck += (_, e) =>
         {
@@ -659,7 +668,8 @@ sealed class MainForm : Form
         int idx;
         idx = d == null ? -1 : Array.IndexOf(listed, d);
         if (idx < deviceList.Items.Count) deviceList.SelectedIndex = idx;
-        shapeBox.Enabled = devBright.Enabled = d != null;
+        // With nothing selected, hide the per-device controls instead of showing dead (white, disabled) ones.
+        shapeRow.Visible = devBrightLabel.Visible = devBright.Visible = d != null;
         if (d != null)
         {
             devName.Text = $"{d.Name}\n{(string.IsNullOrEmpty(d.Vendor) ? d.TypeName : d.Vendor + " · " + d.TypeName)} · {d.LedCount} LEDs";
