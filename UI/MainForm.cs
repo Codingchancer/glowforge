@@ -530,6 +530,18 @@ sealed class MainForm : Form, IApiHost
             MarkDirty();
             eng.Reconnect();
         };
+        var e131 = new ToolStripMenuItem("E1.31 (sACN) devices…");
+        e131.Click += (_, _) =>
+        {
+            var v = Dialog.Ask(this, "E1.31 devices", string.Join(", ", cfg.E131), message: "One per receiver as address:start universe:LED count, separated by commas. Example: 192.168.1.60:1:300");
+            if (v == null) return;
+            var entries = v.Split(',', ';', ' ').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+            var bad = entries.Where(e => !Drivers.E131Driver.TryParse(e, out _, out _, out _)).ToList();
+            if (bad.Count > 0) { Dialog.Okay(this, "E1.31 devices", $"Write each as address:universe:LEDs, like 192.168.1.60:1:300. Not understood: {string.Join(", ", bad)}", "OK"); return; }
+            cfg.E131 = entries;
+            MarkDirty();
+            eng.Reconnect();
+        };
         var test = new ToolStripMenuItem("Test ARGB headers (D_LED1 red, D_LED2 blue)") { CheckOnClick = true };
         test.Click += (_, _) => { eng.TestHeaders = test.Checked; eng.Touch(); };
         m.Opening += (_, _) => test.Checked = eng.TestHeaders;
@@ -585,7 +597,7 @@ sealed class MainForm : Form, IApiHost
         };
         m.Opening += (_, _) => { apiItem.Checked = cfg.ApiEnabled; apiCopy.Visible = cfg.ApiEnabled && api != null; };
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, e131, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }

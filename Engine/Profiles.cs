@@ -111,6 +111,7 @@ public sealed class AppConfig
     public int Version;
     public float Brightness = 1;
     public bool StartMinimized;
+    public List<string> E131 = new();                     // E1.31 receivers: "host:start universe:LED count"
     public List<string> Wled = new();                     // WLED controllers, by IP address or host name
     public bool OrgbServer;                               // share devices with OpenRGB-protocol apps (Settings)
     public int OrgbServerPort = Engine.OrgbServer.DefaultPort;
