@@ -574,6 +574,15 @@ public sealed class LightEngine : IDisposable
         }
     }
 
+    // average color of the current frame (before brightness), e.g. "#FF4300": for the local API's state
+    public string PreviewAverageHex()
+    {
+        float r = 0, g = 0, b = 0;
+        lock (Sync) foreach (var p in preview) { r += p.R; g += p.G; b += p.B; }
+        int n = preview.Length;
+        return $"#{Rgba.Byte(r / n):X2}{Rgba.Byte(g / n):X2}{Rgba.Byte(b / n):X2}";
+    }
+
     readonly int[] previewPixels = new int[CW * CH];
 
     public void CopyPreview(Bitmap bmp)

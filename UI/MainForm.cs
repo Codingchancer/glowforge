@@ -1314,6 +1314,9 @@ sealed class MainForm : Form, IApiHost
             ["brightness"] = Math.Round(cfg.Brightness * 100),
             ["brightnessNow"] = Math.Round((float.IsNaN(eng.BrightnessOverride) ? cfg.Brightness : eng.BrightnessOverride) * 100),
             ["devices"] = devs,
+            // for checking Screen Ambience from outside: how the screen is grabbed, and the average color the LEDs get now
+            ["screenCapture"] = ScreenInput.Method,
+            ["averageColor"] = eng.PreviewAverageHex(),
         };
     });
 

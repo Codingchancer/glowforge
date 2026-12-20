@@ -589,6 +589,7 @@ sealed class ScreenFx : Effect
     readonly ChoiceParam mode;
     readonly FloatParam sat, smooth, gain;
     readonly BoolParam match;
+    readonly ChoiceParam monitor;
     Rgba[] prev;
     readonly float[] binW = new float[Bins], binR = new float[Bins], binG = new float[Bins], binB = new float[Bins];
     const int Bins = 24;
@@ -602,6 +603,7 @@ sealed class ScreenFx : Effect
         gain = F("brightness", "Brightness", 0.5f, 3, 1);
         match = B("match", "Match the screen's colors on LEDs", true);
         smooth = F("smooth", "Smoothing", 0, 0.95f, 0.5f);
+        monitor = Ch("monitor", "Monitor", 0, "Main monitor", "Monitor 2", "Monitor 3");
     }
 
     static float Linear(float v) => v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
@@ -634,8 +636,9 @@ sealed class ScreenFx : Effect
         }
         if (s.Px.Length == 0) return Rgba.Black;
         float avgV = vsum / s.Px.Length;
-        // hardly any color on screen (text, grey menus): the average is the honest answer
-        if (total < 0.02f * s.Px.Length) return s.Avg;
+        // hardly any color on screen (text, grey menus): the average is the honest answer. Kept low, so a colorful
+        // video in a window on a dark desktop still wins over the desktop's grey-brown average.
+        if (total < 0.002f * s.Px.Length) return s.Avg;
         int best = 0; float bestW = -1;
         for (int i = 0; i < Bins; i++)
         {
@@ -652,6 +655,7 @@ sealed class ScreenFx : Effect
 
     public override void Render(Canvas c, Ctx k)
     {
+        ScreenInput.Monitor = monitor.Index;
         var s = k.Screen;
         if (prev == null || prev.Length != c.Px.Length) prev = new Rgba[c.Px.Length];
         float keep = smooth.Value;

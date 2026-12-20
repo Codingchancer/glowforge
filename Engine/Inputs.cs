@@ -213,6 +213,8 @@ public sealed class ScreenInput : IDisposable
     readonly Rgba[] grabBuf = new Rgba[W * H];
     long dupRetry;
     public static volatile string Method = "";
+    public static volatile int Monitor;   // 0 = main monitor, 1 = the next one... (DuplicationCapture.Monitors order)
+    int openMonitor = -1;
     readonly Rgba[] px = new Rgba[W * H];
     readonly object l = new();
     long wantedUntil;
@@ -240,9 +242,12 @@ public sealed class ScreenInput : IDisposable
                 dupl?.Dispose(); dupl = null;
                 Thread.Sleep(200); continue;
             }
+            int mon = Monitor;
+            if (dupl != null && openMonitor != mon) { dupl.Dispose(); dupl = null; dupRetry = 0; }   // another monitor was picked
             if (dupl == null && Environment.TickCount64 >= dupRetry)
             {
-                dupl = DuplicationCapture.TryCreate();
+                openMonitor = mon;
+                dupl = DuplicationCapture.TryCreate(mon);
                 if (dupl == null) dupRetry = Environment.TickCount64 + 5000;
             }
             if (dupl != null)
@@ -268,8 +273,9 @@ public sealed class ScreenInput : IDisposable
                     SetStretchBltMode(mdc, 4);
                     SetBrushOrgEx(mdc, 0, 0, IntPtr.Zero);
                 }
-                int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
-                StretchBlt(mdc, 0, 0, W, H, sdc, 0, 0, sw, sh, 0x00CC0020);
+                var ms = DuplicationCapture.Monitors();
+                var mb = ms[Math.Clamp(mon, 0, ms.Count - 1)];
+                StretchBlt(mdc, 0, 0, W, H, sdc, mb.X, mb.Y, mb.Width, mb.Height, 0x00CC0020);
                 ReleaseDC(IntPtr.Zero, sdc);
                 lock (l)
                     unsafe

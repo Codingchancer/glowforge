@@ -18,16 +18,22 @@ sealed class DuplicationCapture : IDisposable
     int level, lw, lh;
     bool haveFrame;
 
-    public static DuplicationCapture TryCreate()
+    public static DuplicationCapture TryCreate(int monitor)
     {
         var c = new DuplicationCapture();
-        try { if (c.Open()) return c; } catch { }
+        try { if (c.Open(monitor)) return c; } catch { }
         c.Dispose();
         return null;
     }
 
-    bool Open()
+    // Monitors in the order the Screen Ambience setting counts them: the main one (at 0,0) first, then left to right.
+    public static List<Rectangle> Monitors() => Screen.AllScreens.Select(s => s.Bounds)
+        .OrderBy(b => b.X == 0 && b.Y == 0 ? 0 : 1).ThenBy(b => b.X).ThenBy(b => b.Y).ToList();
+
+    bool Open(int monitor)
     {
+        var list = Monitors();
+        var want = list[Math.Clamp(monitor, 0, list.Count - 1)];
         using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
         for (uint a = 0; factory.EnumAdapters1(a, out var adapter).Success; a++)
         {
@@ -37,7 +43,7 @@ sealed class DuplicationCapture : IDisposable
                     using (output)
                     {
                         var d = output.Description;
-                        if (!d.AttachedToDesktop || d.DesktopCoordinates.Left != 0 || d.DesktopCoordinates.Top != 0) continue;   // the primary monitor sits at 0,0
+                        if (!d.AttachedToDesktop || d.DesktopCoordinates.Left != want.X || d.DesktopCoordinates.Top != want.Y) continue;
                         D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport, null, out dev, out ctx).CheckError();
                         using var o1 = output.QueryInterface<IDXGIOutput1>();
                         dup = o1.DuplicateOutput(dev);
