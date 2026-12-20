@@ -89,11 +89,19 @@ public sealed class FanService : IDisposable
                 computer.Open();
             }
         }
-        catch (Exception ex) { Status = "Couldn't open the hardware: " + ex.Message; return; }
+        catch (Exception ex) { Status = "Couldn't open the hardware: " + ex.Message; Log(ex.ToString()); return; }
 
         Discover();
+        long nextDiscover = Environment.TickCount64 + 10000;
         while (run)
         {
+            // nothing found yet (e.g. PawnIO was started after GlowForge): look again every 10 s
+            if (Headers.Length == 0 && Environment.TickCount64 >= nextDiscover)
+            {
+                nextDiscover = Environment.TickCount64 + 10000;
+                try { lock (hw) { computer.Close(); computer.Open(); } } catch (Exception ex) { Log("reopen failed: " + ex.Message); }
+                Discover();
+            }
             try { Tick(); }
             catch (Exception ex)
             {
@@ -101,6 +109,7 @@ public sealed class FanService : IDisposable
                 RestoreAll();
                 Ready = false;
                 Status = "Fan control stopped after an error, BIOS has the fans: " + ex.Message;
+                Log(ex.ToString());
             }
             Thread.Sleep(1000);
         }
@@ -109,11 +118,15 @@ public sealed class FanService : IDisposable
     void Discover()
     {
         var list = new List<FanHeader>();
+        var log = new System.Text.StringBuilder();
+        try { log.AppendLine($"PawnIO installed {LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled}, version {LibreHardwareMonitor.PawnIo.PawnIo.Version}"); }
+        catch (Exception ex) { log.AppendLine("PawnIO check failed: " + ex.Message); }
         lock (hw)
         {
             foreach (var h in All(computer.Hardware))
             {
                 h.Update();
+                log.AppendLine($"{h.HardwareType} \"{h.Name}\": {h.Sensors.Count(s => s.SensorType == SensorType.Fan)} fans, {h.Sensors.Count(s => s.SensorType == SensorType.Control)} controls, {h.Sensors.Count(s => s.SensorType == SensorType.Temperature)} temps");
                 // only the motherboard's Super I/O chip: GPU fan control is experimental, left alone on purpose
                 if (h.HardwareType != HardwareType.SuperIO) continue;
                 var fans = h.Sensors.Where(s => s.SensorType == SensorType.Fan).ToList();
@@ -128,8 +141,16 @@ public sealed class FanService : IDisposable
             }
         }
         Headers = list.ToArray();
+        foreach (var f in list) log.AppendLine($"  header {f.Name} ({f.Id}) rpm sensor {(f.Fan != null ? f.Fan.Name : "none")}");
+        Log(log.ToString());
         if (list.Count == 0) Status = "No controllable fan headers found (is PawnIO installed and running?).";
         else Status = $"{list.Count} fan headers found.";
+    }
+
+    // fans.log next to the exe: what was found, and any error (the window of an admin app can't be inspected from outside)
+    static void Log(string text)
+    {
+        try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "fans.log"), $"[{DateTime.Now:HH:mm:ss}] {text}{Environment.NewLine}"); } catch { }
     }
 
     static IEnumerable<IHardware> All(IEnumerable<IHardware> hs)
