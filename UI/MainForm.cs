@@ -23,6 +23,10 @@ sealed class MainForm : Form
     readonly TrackBar opacityBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
     readonly ComboBox blendBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
     readonly ParamPanel paramPanel;
+    readonly FanService fans;
+    readonly CoolingPanel cooling;
+    Control leftPanel, rightPanel;
+    Button lightingTab, coolingTab;
     readonly NotifyIcon tray;
     readonly System.Windows.Forms.Timer frameTimer = new() { Interval = 33 };
     readonly System.Windows.Forms.Timer slowTimer = new() { Interval = 250 };
@@ -39,6 +43,7 @@ sealed class MainForm : Form
     {
         cfg = AppConfig.Load();
         eng = new LightEngine(cfg);
+        fans = new FanService(cfg);
         allowShow = !(startMinimized || cfg.StartMinimized);
         manualProfile = eng.Active;
 
@@ -54,14 +59,17 @@ sealed class MainForm : Form
         view = new CanvasView(eng) { Dock = DockStyle.Fill };
         paramPanel = new ParamPanel(eng.Sync) { Dock = DockStyle.Fill };
 
+        cooling = new CoolingPanel(fans, cfg) { Dock = DockStyle.Fill, Visible = false };
+        Controls.Add(cooling);
         Controls.Add(view);
-        Controls.Add(BuildLeft());
-        Controls.Add(BuildRight());
+        Controls.Add(leftPanel = BuildLeft());
+        Controls.Add(rightPanel = BuildRight());
         Controls.Add(BuildTop());
         Controls.Add(status);
         view.BringToFront();
         Theme.Apply(this);
         status.BackColor = Theme.Panel;
+        ShowPage(false);
 
         tray = new NotifyIcon { Icon = Icon, Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
         tray.DoubleClick += (_, _) => ShowWindow();
@@ -82,7 +90,12 @@ sealed class MainForm : Form
         brightBar.Value = (int)Math.Round(cfg.Brightness * 100);
         updatingUi = false;
 
+        cooling.Changed += MarkDirty;
+        cooling.RestartAsAdmin += RestartAsAdmin;
+        SystemEvents.SessionEnding += OnSessionEnding;
+
         eng.Start();
+        fans.Start();
         frameTimer.Start();
         slowTimer.Start();
     }
@@ -123,6 +136,7 @@ sealed class MainForm : Form
 
         bar.Controls.AddRange(new Control[]
         {
+            lightingTab = Btn("Lighting", () => ShowPage(false), 80), coolingTab = Btn("Cooling", () => ShowPage(true), 80),
             L("Profile"), profileBox,
             Btn("New", NewProfile, 52), Btn("Copy", CopyProfile, 52), Btn("Rename", RenameProfile, 66), Btn("Delete", DeleteProfile, 60),
             L("Brightness"), brightBar, pauseBox,
@@ -598,8 +612,33 @@ sealed class MainForm : Form
     // because controllers can come back from sleep running their own built-in effect.
     void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Suspend) eng.Sleep();
-        else if (e.Mode == PowerModes.Resume) eng.Wake();
+        if (e.Mode == PowerModes.Suspend) { fans.Sleep(); eng.Sleep(); }
+        else if (e.Mode == PowerModes.Resume) { eng.Wake(); fans.Wake(); }
+    }
+
+    // Logoff or shutdown: the fans go back to the BIOS before Windows ends the process.
+    void OnSessionEnding(object sender, SessionEndingEventArgs e) => fans.RestoreAll();
+
+    void ShowPage(bool coolingPage)
+    {
+        SuspendLayout();
+        view.Visible = leftPanel.Visible = rightPanel.Visible = !coolingPage;
+        cooling.Visible = coolingPage;
+        if (coolingPage) cooling.BringToFront(); else view.BringToFront();
+        lightingTab.BackColor = coolingPage ? Theme.Input : Theme.Accent;
+        coolingTab.BackColor = coolingPage ? Theme.Accent : Theme.Input;
+        ResumeLayout();
+    }
+
+    // PawnIO only opens for administrators. The new copy waits for this one to close (see Program.cs).
+    void RestartAsAdmin()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--elevated-restart") { UseShellExecute = true, Verb = "runas" });
+        }
+        catch (System.ComponentModel.Win32Exception) { return; }   // the user said no to the UAC prompt
+        ExitApp();
     }
 
     void SaveNow()
@@ -692,6 +731,8 @@ sealed class MainForm : Form
         if (shutDown) return;
         shutDown = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.SessionEnding -= OnSessionEnding;
+        fans.Dispose();
         frameTimer.Stop(); slowTimer.Stop();
         saveTimer.Stop();
         SaveNow();

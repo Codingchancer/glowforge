@@ -102,7 +102,17 @@ The drivers were written from protocol facts in the OpenRGB documentation. **No 
 
 **Known problem:** after GlowForge was force-killed several times, the GPU RGB chip stopped answering. NVAPI returns -1 on every read and write. A full shutdown (not a restart) with the power off for about 10 seconds should reset it. Check with `--probe --gpu`.
 
-**Not done:** fan control, a git repo, an installer.
+**Not done:** an installer.
+
+### Update (20 Dec 2026, later the same day)
+
+- **Git:** the folder is a git repo now (`main`), with `.gitignore` (bin, obj, probe.txt, glowforge.json) and `CLAUDE.md`.
+- **Fan control (built, not yet tested on the real fans):** `Engine/Fans.cs` + `UI/CoolingPanel.cs`, reached with the **Cooling** button in the top bar. It uses LibreHardwareMonitorLib 0.9.6 with PawnIO, and only the board's Super I/O headers (GPU fans left alone). Each header has a card with BIOS curve / fixed speed / temperature curve (CPU, GPU, hottest of both, or any sensor), a minimum %, a live chart and a 3 s spin test.
+- **Fan safety layer:** every header starts on **BIOS curve**, so nothing changes until you pick a mode. Speeds never go below 20%. A curve whose sensor is lost for 5 s goes to 100%. Curves only lower the speed after a 3 °C drop. Any LHM error hands every fan back to the BIOS and stops control. The BIOS gets the fans back on exit, logoff and shutdown, unhandled exceptions and sleep, and settings are re-applied after wake. Control is refused while SignalRGB (or its service), FanControl or Gigabyte Control Center runs.
+- **Admin:** fan control needs administrator rights (PawnIO). The Cooling page has a "Restart as administrator" button (`--elevated-restart`). "Start with Windows" still starts without admin, so fans stay on the BIOS curve after boot. A scheduled task that runs with highest privileges would fix that.
+- **Lighting fixes:** lights go off on sleep and every device is set up again on wake. The status bar's per-device rate now counts only frames that really reached the device. A device that keeps failing is reported and rescanned. "Pause lighting" really pauses now, and the Rescan crashes are fixed.
+- **GPU:** `GlowForge.exe --probe --gpu-scan` reads 0x71 on I2C ports 0–3 and sends the 0xAB handshake only where a read worked (never 0xAA). Run it after the power-off reset if the GPU still doesn't answer.
+- **Still open:** fan calibration (finding each fan's real stall speed), a watchdog for a hard kill (if the process is killed, the fans stay at their last speed until reboot), a monitoring page, the UI redesign.
 
 ---
 

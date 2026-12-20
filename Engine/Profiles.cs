@@ -75,6 +75,7 @@ public sealed class AppConfig
     public int[] ArgbLeds = { 0, 0 };   // D_LED1/D_LED2 LED counts, 0 = detect
     public string ActiveProfile = "Rainbow + Ripples";
     public Dictionary<string, DeviceLayout> Layouts = new();
+    public Dictionary<string, FanSetting> Fans = new();   // fan header id -> setting (lock the AppConfig to change)
     public List<Profile> Profiles = new();
 
     static readonly JsonSerializerOptions Opts = new() { IncludeFields = true, WriteIndented = true };
