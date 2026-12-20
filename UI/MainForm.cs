@@ -1,0 +1,707 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using GlowForge.Engine;
+using Microsoft.Win32;
+
+namespace GlowForge.UI;
+
+sealed class MainForm : Form
+{
+    readonly LightEngine eng;
+    readonly AppConfig cfg;
+    readonly CanvasView view;
+    readonly ComboBox profileBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190 };
+    readonly TrackBar brightBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 150, Height = 26 };
+    readonly CheckBox pauseBox = new() { Text = "Pause lighting", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
+    readonly TextBox appsBox = new() { Width = 260, PlaceholderText = "e.g. cs2, valorant, spotify" };
+    readonly Label status = new() { Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0), Tag = "dim" };
+    readonly CheckedListBox deviceList = new() { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
+    readonly Label devName = new() { AutoSize = false, Height = 36, Dock = DockStyle.Fill, Tag = "dim" };
+    readonly ComboBox shapeBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+    readonly TrackBar devBright = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
+    readonly CheckedListBox layerList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    readonly TrackBar opacityBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
+    readonly ComboBox blendBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+    readonly ParamPanel paramPanel;
+    readonly NotifyIcon tray;
+    readonly System.Windows.Forms.Timer frameTimer = new() { Interval = 33 };
+    readonly System.Windows.Forms.Timer slowTimer = new() { Interval = 250 };
+    readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 1000 };
+
+    bool allowShow, exiting, updatingUi;
+    // the devices exactly as shown in deviceList, so a click maps to the right device even right after a rescan
+    RgbDevice[] listed = Array.Empty<RgbDevice>();
+    Profile manualProfile;
+    bool autoSwitched;
+    int slowTicks;
+
+    public MainForm(bool startMinimized)
+    {
+        cfg = AppConfig.Load();
+        eng = new LightEngine(cfg);
+        allowShow = !(startMinimized || cfg.StartMinimized);
+        manualProfile = eng.Active;
+
+        Text = "GlowForge";
+        Icon = Theme.MakeIcon();
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Text;
+        Font = Theme.Body;
+        MinimumSize = new Size(1000, 620);
+        Size = new Size(1360, 820);
+        StartPosition = FormStartPosition.CenterScreen;
+
+        view = new CanvasView(eng) { Dock = DockStyle.Fill };
+        paramPanel = new ParamPanel(eng.Sync) { Dock = DockStyle.Fill };
+
+        Controls.Add(view);
+        Controls.Add(BuildLeft());
+        Controls.Add(BuildRight());
+        Controls.Add(BuildTop());
+        Controls.Add(status);
+        view.BringToFront();
+        Theme.Apply(this);
+        status.BackColor = Theme.Panel;
+
+        tray = new NotifyIcon { Icon = Icon, Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
+        tray.DoubleClick += (_, _) => ShowWindow();
+
+        view.SelectionChanged += SyncDeviceSelection;
+        view.LayoutChanged += MarkDirty;
+        eng.DevicesChanged += () => { if (IsHandleCreated) BeginInvoke(RefreshDevices); };
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+        frameTimer.Tick += (_, _) => { if (Visible && WindowState != FormWindowState.Minimized) view.RefreshFrame(); };
+        slowTimer.Tick += (_, _) => SlowTick();
+        saveTimer.Tick += (_, _) => { saveTimer.Stop(); SaveNow(); };
+
+        RefreshProfiles();
+        RefreshDevices();
+        RefreshLayers();
+        updatingUi = true;
+        brightBar.Value = (int)Math.Round(cfg.Brightness * 100);
+        updatingUi = false;
+
+        eng.Start();
+        frameTimer.Start();
+        slowTimer.Start();
+    }
+
+    // ---------------- layout ----------------
+
+    Control BuildTop()
+    {
+        var bar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Panel, Padding = new Padding(8, 6, 8, 6), WrapContents = true,
+        };
+        Label L(string t) => new() { Text = t, AutoSize = true, Margin = new Padding(10, 7, 3, 3) };
+        Button Btn(string t, Action a, int w = 70)
+        {
+            var b = new Button { Text = t, Width = w, Height = 27, Margin = new Padding(3, 2, 3, 2) };
+            b.Click += (_, _) => a();
+            return b;
+        }
+
+        profileBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (updatingUi || profileBox.SelectedIndex < 0) return;
+            SetProfile(cfg.Profiles[profileBox.SelectedIndex], manual: true);
+        };
+        brightBar.ValueChanged += (_, _) =>
+        {
+            if (updatingUi) return;
+            cfg.Brightness = brightBar.Value / 100f;
+            MarkDirty();
+        };
+        pauseBox.CheckedChanged += (_, _) => eng.Paused = pauseBox.Checked;
+        appsBox.TextChanged += (_, _) => { if (updatingUi) return; lock (eng.Sync) eng.Active.Apps = appsBox.Text; MarkDirty(); };
+
+        var settings = Btn("Settings ▾", () => { }, 90);
+        var menu = BuildSettingsMenu();
+        settings.Click += (_, _) => menu.Show(settings, new Point(0, settings.Height));
+
+        bar.Controls.AddRange(new Control[]
+        {
+            L("Profile"), profileBox,
+            Btn("New", NewProfile, 52), Btn("Copy", CopyProfile, 52), Btn("Rename", RenameProfile, 66), Btn("Delete", DeleteProfile, 60),
+            L("Brightness"), brightBar, pauseBox,
+            L("Auto-use for apps:"), appsBox,
+            settings,
+        });
+        return bar;
+    }
+
+    Control BuildLeft()
+    {
+        var t = new TableLayoutPanel { Dock = DockStyle.Left, Width = 250, ColumnCount = 1, BackColor = Theme.Panel, Padding = new Padding(10, 4, 10, 10) };
+        t.Controls.Add(Theme.Header("Devices"));
+        t.Controls.Add(deviceList);
+        t.Controls.Add(Theme.Header("Selected device"));
+        t.Controls.Add(devName);
+
+        var shapeRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+        shapeBox.Items.AddRange(new object[] { "Auto", "Line", "Ring" });
+        shapeRow.Controls.Add(new Label { Text = "Shape", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
+        shapeRow.Controls.Add(shapeBox);
+        var rot = new Button { Text = "⟳ 90°", Width = 60, Height = 25 };
+        rot.Click += (_, _) => EditDevice(l => l.Rotation = (l.Rotation + 90) % 360);
+        shapeRow.Controls.Add(rot);
+        t.Controls.Add(shapeRow);
+
+        t.Controls.Add(new Label { Text = "Device brightness", AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
+        t.Controls.Add(devBright);
+
+        var arrange = new Button { Text = "Auto-arrange all devices", Dock = DockStyle.Fill, Height = 28, Margin = new Padding(0, 8, 0, 0) };
+        arrange.Click += (_, _) => { eng.ArrangeAll(); MarkDirty(); };
+        t.Controls.Add(arrange);
+        t.Controls.Add(new Label
+        {
+            Text = "Drag devices on the canvas to place them like they sit in your PC. Drag the purple corner to resize.",
+            AutoSize = false, Height = 52, Dock = DockStyle.Fill, Tag = "dim", Margin = new Padding(0, 8, 0, 0),
+        });
+
+        for (int i = 0; i < t.Controls.Count; i++) t.RowStyles.Add(new RowStyle(i == 1 ? SizeType.Percent : SizeType.AutoSize, 100));
+
+        deviceList.ItemCheck += (_, e) =>
+        {
+            if (updatingUi || e.Index < 0 || e.Index >= listed.Length) return;
+            lock (eng.Sync) listed[e.Index].Layout.Enabled = e.NewValue == CheckState.Checked;
+            MarkDirty();
+        };
+        deviceList.SelectedIndexChanged += (_, _) =>
+        {
+            if (updatingUi) return;
+            int i = deviceList.SelectedIndex;
+            lock (eng.Sync) view.Selected = i >= 0 && i < listed.Length ? listed[i] : null;
+            SyncDeviceSelection();
+        };
+        shapeBox.SelectedIndexChanged += (_, _) => { if (!updatingUi) EditDevice(l => l.Shape = (string)shapeBox.SelectedItem); };
+        devBright.ValueChanged += (_, _) => { if (!updatingUi) EditDevice(l => l.Brightness = devBright.Value / 100f); };
+        return t;
+    }
+
+    Control BuildRight()
+    {
+        var t = new TableLayoutPanel { Dock = DockStyle.Right, Width = 330, ColumnCount = 1, BackColor = Theme.Panel, Padding = new Padding(10, 4, 10, 10) };
+        t.Controls.Add(Theme.Header("Layers (top layer first)"));
+        t.Controls.Add(layerList);
+
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
+        var add = new Button { Text = "+ Add effect", Width = 104, Height = 27 };
+        var addMenu = BuildAddMenu();
+        add.Click += (_, _) => addMenu.Show(add, new Point(0, add.Height));
+        var remove = new Button { Text = "Remove", Width = 70, Height = 27 };
+        remove.Click += (_, _) => RemoveLayer();
+        var up = new Button { Text = "▲", Width = 36, Height = 27 };
+        up.Click += (_, _) => MoveLayer(+1);
+        var down = new Button { Text = "▼", Width = 36, Height = 27 };
+        down.Click += (_, _) => MoveLayer(-1);
+        buttons.Controls.AddRange(new Control[] { add, remove, up, down });
+        t.Controls.Add(buttons);
+
+        t.Controls.Add(new Label { Text = "Layer opacity", AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
+        t.Controls.Add(opacityBar);
+        var blendRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+        blendRow.Controls.Add(new Label { Text = "Blend", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
+        blendBox.Items.AddRange(Layer.Blends);
+        blendRow.Controls.Add(blendBox);
+        t.Controls.Add(blendRow);
+        t.Controls.Add(Theme.Header("Effect settings"));
+        t.Controls.Add(paramPanel);
+
+        for (int i = 0; i < t.Controls.Count; i++)
+        {
+            var c = t.Controls[i];
+            t.RowStyles.Add(c == layerList ? new RowStyle(SizeType.Absolute, 170) : c == paramPanel ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
+        }
+
+        layerList.SelectedIndexChanged += (_, _) => { if (!updatingUi) ShowSelectedLayer(); };
+        layerList.ItemCheck += (_, e) =>
+        {
+            if (updatingUi) return;
+            var l = LayerAt(e.Index);
+            if (l == null) return;
+            lock (eng.Sync) l.Enabled = e.NewValue == CheckState.Checked;
+            MarkDirty();
+        };
+        opacityBar.ValueChanged += (_, _) =>
+        {
+            if (updatingUi) return;
+            var l = SelectedLayer();
+            if (l == null) return;
+            lock (eng.Sync) l.Opacity = opacityBar.Value / 100f;
+            MarkDirty();
+        };
+        blendBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (updatingUi) return;
+            var l = SelectedLayer();
+            if (l == null) return;
+            lock (eng.Sync) l.Blend = (string)blendBox.SelectedItem;
+            UpdateLayerText();
+            MarkDirty();
+        };
+        paramPanel.Changed += MarkDirty;
+        return t;
+    }
+
+    ContextMenuStrip BuildAddMenu()
+    {
+        var m = DarkMenu();
+        foreach (var group in Effects.Catalog.GroupBy(e => e.Category))
+        {
+            var sub = new ToolStripMenuItem(group.Key);
+            foreach (var fx in group)
+            {
+                var id = fx.Id;
+                sub.DropDownItems.Add(fx.Name, null, (_, _) => AddLayer(id));
+            }
+            m.Items.Add(sub);
+        }
+        return m;
+    }
+
+    ContextMenuStrip BuildSettingsMenu()
+    {
+        var m = DarkMenu();
+        var fps = new ToolStripMenuItem("Frame rate");
+        foreach (var f in new[] { 30, 60, 90 })
+        {
+            var item = new ToolStripMenuItem($"{f} FPS") { Tag = f };
+            item.Click += (_, _) => { cfg.Fps = f; MarkDirty(); };
+            fps.DropDownItems.Add(item);
+        }
+        fps.DropDownOpening += (_, _) => { foreach (ToolStripMenuItem i in fps.DropDownItems) i.Checked = (int)i.Tag == cfg.Fps; };
+        var startup = new ToolStripMenuItem("Start with Windows") { CheckOnClick = true };
+        startup.Click += (_, _) => SetStartup(startup.Checked);
+        var minimized = new ToolStripMenuItem("Start minimized to tray") { CheckOnClick = true };
+        minimized.Click += (_, _) => { cfg.StartMinimized = minimized.Checked; MarkDirty(); };
+        var address = new ToolStripMenuItem("OpenRGB address…");
+        address.Click += (_, _) =>
+        {
+            var v = InputBox.Ask(this, "OpenRGB SDK server (host:port)", $"{cfg.Host}:{cfg.Port}");
+            if (v == null) return;
+            var parts = v.Split(':');
+            cfg.Host = parts[0];
+            if (parts.Length > 1 && int.TryParse(parts[1], out int port)) cfg.Port = port;
+            MarkDirty();
+            eng.Reconnect();
+        };
+        var reconnect = new ToolStripMenuItem("Rescan devices");
+        reconnect.Click += (_, _) => eng.Reconnect();
+        var argb = new ToolStripMenuItem("ARGB fan/strip LED counts…");
+        argb.Click += (_, _) =>
+        {
+            var cur = cfg.ArgbLeds ?? new[] { 0, 0 };
+            var v = InputBox.Ask(this, "LEDs on D_LED1, D_LED2 (0 = auto)", $"{cur[0]}, {cur[1]}");
+            if (v == null) return;
+            var parts = v.Split(',', ';', ' ').Where(s => s.Length > 0).Select(s => int.TryParse(s, out int n) ? Math.Clamp(n, 0, 1024) : 0).ToArray();
+            cfg.ArgbLeds = new[] { parts.ElementAtOrDefault(0), parts.ElementAtOrDefault(1) };
+            MarkDirty();
+            eng.Reconnect();
+        };
+        var test = new ToolStripMenuItem("Test ARGB headers (D_LED1 red, D_LED2 blue)") { CheckOnClick = true };
+        test.Click += (_, _) => eng.TestHeaders = test.Checked;
+        m.Opening += (_, _) => test.Checked = eng.TestHeaders;
+        var useOrgb = new ToolStripMenuItem("Also use OpenRGB (for other devices)") { CheckOnClick = true };
+        useOrgb.Click += (_, _) => { cfg.UseOpenRgb = useOrgb.Checked; MarkDirty(); eng.Reconnect(); };
+        m.Opening += (_, _) => useOrgb.Checked = cfg.UseOpenRgb;
+        var folder = new ToolStripMenuItem("Open settings folder");
+        folder.Click += (_, _) => Process.Start("explorer.exe", AppContext.BaseDirectory);
+        var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, test, useOrgb, address, folder, new ToolStripSeparator(), keys });
+        m.Opening += (_, _) => { startup.Checked = IsStartup(); minimized.Checked = cfg.StartMinimized; };
+        return m;
+    }
+
+    ContextMenuStrip BuildTrayMenu()
+    {
+        var m = DarkMenu();
+        var profiles = new ToolStripMenuItem("Profile");
+        profiles.DropDownItems.Add("-");
+        profiles.DropDownOpening += (_, _) =>
+        {
+            profiles.DropDownItems.Clear();
+            foreach (var p in cfg.Profiles)
+            {
+                var prof = p;
+                var it = new ToolStripMenuItem(p.Name) { Checked = p == eng.Active };
+                it.Click += (_, _) => SetProfile(prof, manual: true);
+                profiles.DropDownItems.Add(it);
+            }
+        };
+        var pause = new ToolStripMenuItem("Pause lighting");
+        pause.Click += (_, _) => pauseBox.Checked = !pauseBox.Checked;
+        m.Items.Add("Open GlowForge", null, (_, _) => ShowWindow());
+        m.Items.Add(profiles);
+        m.Items.Add(pause);
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add("Exit", null, (_, _) => ExitApp());
+        m.Opening += (_, _) => pause.Checked = pauseBox.Checked;
+        return m;
+    }
+
+    static ContextMenuStrip DarkMenu() => new() { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), ForeColor = Theme.Text, BackColor = Theme.Panel };
+
+    sealed class DarkColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Theme.Panel;
+        public override Color ImageMarginGradientBegin => Theme.Panel;
+        public override Color ImageMarginGradientMiddle => Theme.Panel;
+        public override Color ImageMarginGradientEnd => Theme.Panel;
+        public override Color MenuItemSelected => Color.FromArgb(60, 50, 90);
+        public override Color MenuItemBorder => Theme.Accent;
+        public override Color MenuBorder => Color.FromArgb(60, 60, 75);
+        public override Color SeparatorDark => Color.FromArgb(60, 60, 75);
+        public override Color CheckBackground => Color.FromArgb(70, 55, 110);
+        public override Color CheckSelectedBackground => Color.FromArgb(90, 70, 140);
+    }
+
+    // ---------------- profiles ----------------
+
+    void RefreshProfiles()
+    {
+        updatingUi = true;
+        profileBox.Items.Clear();
+        foreach (var p in cfg.Profiles) profileBox.Items.Add(p.Name);
+        profileBox.SelectedIndex = cfg.Profiles.IndexOf(eng.Active);
+        appsBox.Text = eng.Active.Apps;
+        updatingUi = false;
+    }
+
+    void SetProfile(Profile p, bool manual)
+    {
+        lock (eng.Sync) eng.Active = p;
+        if (manual)
+        {
+            manualProfile = p;
+            autoSwitched = false;
+            cfg.ActiveProfile = p.Name;
+            MarkDirty();
+        }
+        RefreshProfiles();
+        RefreshLayers();
+        tray.Text = "GlowForge – " + Trim(p.Name, 50);
+    }
+
+    static string Trim(string s, int n) => s.Length <= n ? s : s[..n];
+
+    string UniqueName(string baseName)
+    {
+        var name = baseName;
+        for (int i = 2; cfg.Profiles.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)); i++) name = $"{baseName} {i}";
+        return name;
+    }
+
+    void NewProfile()
+    {
+        var name = InputBox.Ask(this, "New profile", UniqueName("My profile"));
+        if (name == null) return;
+        var p = new Profile { Name = UniqueName(name), Layers = { Layer.Make("rainbow") } };
+        lock (eng.Sync) cfg.Profiles.Add(p);
+        SetProfile(p, true);
+    }
+
+    void CopyProfile()
+    {
+        Profile p;
+        lock (eng.Sync) { p = eng.Active.Clone(UniqueName(eng.Active.Name + " copy")); cfg.Profiles.Add(p); }
+        SetProfile(p, true);
+    }
+
+    void RenameProfile()
+    {
+        var name = InputBox.Ask(this, "Rename profile", eng.Active.Name);
+        if (name == null || name == eng.Active.Name) return;
+        // a different name for this same profile (even just in other capitals) isn't a clash with itself
+        eng.Active.Name = name.Equals(eng.Active.Name, StringComparison.OrdinalIgnoreCase) ? name : UniqueName(name);
+        cfg.ActiveProfile = eng.Active.Name;
+        RefreshProfiles();
+        MarkDirty();
+    }
+
+    void DeleteProfile()
+    {
+        if (cfg.Profiles.Count <= 1) return;
+        if (MessageBox.Show(this, $"Delete profile \"{eng.Active.Name}\"?", "GlowForge", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        Profile next;
+        lock (eng.Sync)
+        {
+            int i = cfg.Profiles.IndexOf(eng.Active);
+            cfg.Profiles.RemoveAt(i);
+            next = cfg.Profiles[Math.Min(i, cfg.Profiles.Count - 1)];
+        }
+        SetProfile(next, true);
+    }
+
+    void NextProfile()
+    {
+        int i = (cfg.Profiles.IndexOf(eng.Active) + 1) % cfg.Profiles.Count;
+        SetProfile(cfg.Profiles[i], true);
+        tray.ShowBalloonTip(1200, "GlowForge", eng.Active.Name, ToolTipIcon.None);
+    }
+
+    // ---------------- layers ----------------
+
+    Layer LayerAt(int listIndex)
+    {
+        var layers = eng.Active.Layers;
+        int i = layers.Count - 1 - listIndex;
+        return i >= 0 && i < layers.Count ? layers[i] : null;
+    }
+
+    Layer SelectedLayer() => layerList.SelectedIndex >= 0 ? LayerAt(layerList.SelectedIndex) : null;
+
+    static string LayerText(Layer l) => l.Blend == "Normal" ? l.Effect.Name : $"{l.Effect.Name}  ·  {l.Blend}";
+
+    void RefreshLayers(int select = 0)
+    {
+        updatingUi = true;
+        layerList.Items.Clear();
+        var layers = eng.Active.Layers;
+        for (int i = layers.Count - 1; i >= 0; i--) layerList.Items.Add(LayerText(layers[i]), layers[i].Enabled);
+        if (layerList.Items.Count > 0) layerList.SelectedIndex = Math.Clamp(select, 0, layerList.Items.Count - 1);
+        updatingUi = false;
+        ShowSelectedLayer();
+    }
+
+    void UpdateLayerText()
+    {
+        var l = SelectedLayer();
+        if (l == null) return;
+        updatingUi = true;
+        layerList.Items[layerList.SelectedIndex] = LayerText(l);
+        updatingUi = false;
+    }
+
+    void ShowSelectedLayer()
+    {
+        var l = SelectedLayer();
+        updatingUi = true;
+        opacityBar.Enabled = blendBox.Enabled = l != null;
+        if (l != null)
+        {
+            opacityBar.Value = (int)Math.Round(l.Opacity * 100);
+            blendBox.SelectedItem = l.Blend;
+        }
+        updatingUi = false;
+        paramPanel.ShowEffect(l?.Effect);
+    }
+
+    void AddLayer(string id)
+    {
+        var l = Layer.Make(id);
+        var fx = l.Effect;
+        if (fx.Category == "Reactive" || fx.Id == "sweep" || fx.Id == "spectrum" || fx.Id == "pulse") l.Blend = "Normal";
+        lock (eng.Sync) eng.Active.Layers.Add(l);
+        RefreshLayers(0);
+        MarkDirty();
+    }
+
+    void RemoveLayer()
+    {
+        var l = SelectedLayer();
+        if (l == null) return;
+        int sel = layerList.SelectedIndex;
+        lock (eng.Sync) eng.Active.Layers.Remove(l);
+        RefreshLayers(sel);
+        MarkDirty();
+    }
+
+    void MoveLayer(int dir)
+    {
+        var l = SelectedLayer();
+        if (l == null) return;
+        var layers = eng.Active.Layers;
+        int i = layers.IndexOf(l), j = i + dir;
+        if (j < 0 || j >= layers.Count) return;
+        lock (eng.Sync) { layers[i] = layers[j]; layers[j] = l; }
+        RefreshLayers(layers.Count - 1 - j);
+        MarkDirty();
+    }
+
+    // ---------------- devices ----------------
+
+    void RefreshDevices()
+    {
+        updatingUi = true;
+        deviceList.Items.Clear();
+        lock (eng.Sync)
+        {
+            listed = eng.Devices.ToArray();
+            foreach (var d in listed)
+                deviceList.Items.Add($"{d.Name}  ({d.TypeName}, {d.LedCount} LEDs)", d.Layout.Enabled);
+            if (view.Selected != null && !eng.Devices.Contains(view.Selected)) view.ClearSelection();
+        }
+        updatingUi = false;
+        SyncDeviceSelection();
+    }
+
+    void SyncDeviceSelection()
+    {
+        updatingUi = true;
+        var d = view.Selected;
+        int idx;
+        idx = d == null ? -1 : Array.IndexOf(listed, d);
+        if (idx < deviceList.Items.Count) deviceList.SelectedIndex = idx;
+        shapeBox.Enabled = devBright.Enabled = d != null;
+        if (d != null)
+        {
+            devName.Text = $"{d.Name}\n{(string.IsNullOrEmpty(d.Vendor) ? d.TypeName : d.Vendor + " · " + d.TypeName)} · {d.LedCount} LEDs";
+            shapeBox.SelectedItem = d.Layout.Shape;
+            devBright.Value = (int)Math.Round(Math.Clamp(d.Layout.Brightness, 0, 1) * 100);
+        }
+        else devName.Text = "Click a device on the canvas";
+        updatingUi = false;
+        view.Invalidate();
+    }
+
+    void EditDevice(Action<DeviceLayout> change)
+    {
+        var d = view.Selected;
+        if (d == null) return;
+        lock (eng.Sync) change(d.Layout);
+        MarkDirty();
+    }
+
+    // ---------------- background work ----------------
+
+    void SlowTick()
+    {
+        status.Text = $"  {eng.Status}     ·     effects {eng.Fps:0} FPS · {eng.LedReport}{(eng.Paused ? "     ·     PAUSED" : "")}{(autoSwitched ? $"     ·     auto profile: {eng.Active.Name}" : "")}";
+        if (eng.TestHeaders) status.Text = "  " + eng.TestInfo + "     ·     untick Settings > Test ARGB headers to stop";
+
+        if (eng.NeedsKeys && !KeyHook.Installed) KeyHook.Install();
+        else if (!eng.NeedsKeys && KeyHook.Installed) KeyHook.Uninstall();
+
+        if (++slowTicks % 4 != 0) return;
+        var exe = Foreground.ExeName();
+        if (exe == null || exe.Equals("GlowForge", StringComparison.OrdinalIgnoreCase)) return;
+        var match = cfg.Profiles.FirstOrDefault(p => p.MatchesApp(exe));
+        if (match != null && match != eng.Active)
+        {
+            if (!autoSwitched) manualProfile = eng.Active;
+            SetProfile(match, manual: false);
+            autoSwitched = true;
+        }
+        else if (match == null && autoSwitched)
+        {
+            autoSwitched = false;
+            SetProfile(cfg.Profiles.Contains(manualProfile) ? manualProfile : cfg.Profiles[0], manual: false);
+        }
+    }
+
+    void MarkDirty() { saveTimer.Stop(); saveTimer.Start(); }
+
+    // Lights off while the PC sleeps; on wake, find and set up every device again,
+    // because controllers can come back from sleep running their own built-in effect.
+    void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend) eng.Sleep();
+        else if (e.Mode == PowerModes.Resume) eng.Wake();
+    }
+
+    void SaveNow()
+    {
+        try { lock (eng.Sync) cfg.Save(); }
+        catch (Exception ex) { status.Text = "  Could not save settings: " + ex.Message; }
+    }
+
+    // ---------------- startup / tray / hotkeys ----------------
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    static bool IsStartup()
+    {
+        using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+        return k?.GetValue("GlowForge") != null;
+    }
+
+    static void SetStartup(bool on)
+    {
+        using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+        if (on) k.SetValue("GlowForge", $"\"{Environment.ProcessPath}\" --minimized");
+        else k.DeleteValue("GlowForge", false);
+    }
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (!allowShow)
+        {
+            value = false;
+            if (!IsHandleCreated) CreateHandle();
+        }
+        base.SetVisibleCore(value);
+    }
+
+    void ShowWindow()
+    {
+        allowShow = true;
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.DarkTitle(Handle);
+        RegisterHotKey(Handle, 1, 0x3, (uint)Keys.P);
+        RegisterHotKey(Handle, 2, 0x3, (uint)Keys.L);
+        RegisterHotKey(Handle, 3, 0x3, (uint)Keys.PageUp);
+        RegisterHotKey(Handle, 4, 0x3, (uint)Keys.PageDown);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0312)
+        {
+            switch ((int)m.WParam)
+            {
+                case 1: NextProfile(); break;
+                case 2: pauseBox.Checked = !pauseBox.Checked; break;
+                case 3: brightBar.Value = Math.Min(100, brightBar.Value + 10); break;
+                case 4: brightBar.Value = Math.Max(0, brightBar.Value - 10); break;
+            }
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!exiting && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        Shutdown();
+        base.OnFormClosing(e);
+    }
+
+    void ExitApp()
+    {
+        exiting = true;
+        Close();
+    }
+
+    bool shutDown;
+    void Shutdown()
+    {
+        if (shutDown) return;
+        shutDown = true;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        frameTimer.Stop(); slowTimer.Stop();
+        saveTimer.Stop();
+        SaveNow();
+        KeyHook.Uninstall();
+        for (int i = 1; i <= 4; i++) UnregisterHotKey(Handle, i);
+        eng.Dispose();
+        tray.Visible = false;
+        tray.Dispose();
+    }
+
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+}

@@ -1,0 +1,532 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using GlowForge.OpenRgb;
+
+namespace GlowForge.Engine;
+
+public sealed class LightEngine : IDisposable
+{
+    public const int CW = 160, CH = 100;
+
+    public readonly object Sync = new();
+    public readonly AppConfig Config;
+    public Profile Active;
+    public readonly List<RgbDevice> Devices = new();
+    public readonly OrgbClient Client = new();
+    public volatile string Status = "Starting…";
+    public volatile bool Paused;
+    // true between Windows going to sleep and waking up: nothing is sent and no rescan starts
+    public volatile bool Suspended;
+    public float Fps;
+    public bool NeedsKeys { get; private set; }
+    public event Action DevicesChanged;
+
+    readonly Canvas result = new(CW, CH), scratch = new(CW, CH);
+    readonly Rgba[] preview = new Rgba[CW * CH];
+    readonly Ctx ctx = new();
+    readonly AudioInput audio = new();
+    readonly ScreenInput screen = new();
+    readonly SensorInput sensors = new();
+    Thread thread;
+    volatile bool running;
+    volatile bool reconnectNow;
+    Task connectTask;
+
+    public LightEngine(AppConfig config)
+    {
+        Config = config;
+        Active = config.Profiles.FirstOrDefault(p => p.Name == config.ActiveProfile) ?? config.Profiles[0];
+        UseDemo();
+    }
+
+    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
+
+    public void Start()
+    {
+        timeBeginPeriod(1);
+        running = true;
+        thread = new Thread(Loop) { IsBackground = true, Name = "GlowForge engine", Priority = ThreadPriority.AboveNormal };
+        thread.Start();
+    }
+
+    public void Reconnect() => reconnectNow = true;
+
+    void UseDemo()
+    {
+        lock (Sync)
+        {
+            Devices.Clear();
+            Devices.AddRange(RgbDevice.Demo());
+            EnsureLayouts();
+        }
+    }
+
+    public void EnsureLayouts()
+    {
+        float bottom = 0;
+        foreach (var d in Devices)
+            if (Config.Layouts.TryGetValue(d.Key, out var l)) bottom = Math.Max(bottom, l.Y + l.H);
+        float x = 4, y = bottom > 0 ? bottom + 4 : 4, rowH = 0;
+        foreach (var d in Devices)
+        {
+            if (!Config.Layouts.TryGetValue(d.Key, out var l))
+            {
+                var s = d.DefaultSize();
+                if (d.Name.Contains("Fan", StringComparison.OrdinalIgnoreCase) && d.Zones.All(z => z.Matrix == null))
+                    s = new SizeF(18, 18);
+                if (x + s.Width > CW - 2) { x = 4; y += rowH + 4; rowH = 0; }
+                l = new DeviceLayout { X = x, Y = Math.Min(y, CH - s.Height), W = s.Width, H = s.Height };
+                if (s.Width == s.Height && d.LedCount > 4 && d.Zones.All(z => z.Matrix == null)) l.Shape = "Ring";
+                Config.Layouts[d.Key] = l;
+                x += s.Width + 4;
+                rowH = Math.Max(rowH, s.Height);
+            }
+            d.Layout = l;
+        }
+    }
+
+    public void ArrangeAll()
+    {
+        lock (Sync)
+        {
+            foreach (var d in Devices) Config.Layouts.Remove(d.Key);
+            EnsureLayouts();
+        }
+    }
+
+    readonly List<Drivers.IRgbDriver> drivers = new();
+
+    // Finds devices: built-in drivers first, then OpenRGB if turned on. Runs on a background task.
+    void Connect()
+    {
+        Status = "Looking for devices…";
+        StopWorkers();
+        var old = drivers.ToList();
+        drivers.Clear();
+        foreach (var d in old) { try { d.Close(); } catch { } }
+        Client.Close();
+
+        var list = new List<RgbDevice>();
+        var names = new List<string>();
+        foreach (var drv in new Drivers.IRgbDriver[]
+                 { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver() })
+        {
+            try
+            {
+                var found = drv.Detect(Config);
+                if (found.Count > 0) { drivers.Add(drv); list.AddRange(found); names.Add(drv.Name); }
+                else drv.Close();
+            }
+            catch { try { drv.Close(); } catch { } }
+        }
+
+        string orgb = "";
+        if (Config.UseOpenRgb)
+        {
+            try
+            {
+                Client.Connect(Config.Host, Config.Port, "GlowForge");
+                int n = Client.ControllerCount();
+                for (int i = 0; i < n; i++)
+                {
+                    var d = Client.Controller(i);
+                    Client.SetCustom(d.Index);
+                    list.Add(d);
+                }
+                orgb = $" · OpenRGB: {n} device{(n == 1 ? "" : "s")}";
+            }
+            catch { Client.Close(); orgb = $" · OpenRGB not found on {Config.Host}:{Config.Port}"; }
+        }
+
+        lock (Sync)
+        {
+            Devices.Clear();
+            if (list.Count == 0) Devices.AddRange(RgbDevice.Demo());
+            else Devices.AddRange(list);
+            EnsureLayouts();
+        }
+        StartWorkers();
+
+        string conflict = ConflictingApps();
+        string note = failNote;
+        failNote = null;
+        Status = (list.Count == 0 ? "No devices found — demo devices shown" : $"{list.Count} device{(list.Count == 1 ? "" : "s")} ({string.Join(", ", names)})")
+                 + orgb + (note != null ? " · " + note : "") + (conflict != null ? $" · ⚠ close {conflict}, it fights over the lights" : "");
+        DevicesChanged?.Invoke();
+    }
+
+    static string ConflictingApps()
+    {
+        var hits = new List<string>();
+        foreach (var (proc, name) in new[] { ("SignalRgb", "SignalRGB"), ("SignalRgbService", "the SignalRGB service"), ("VortxEngine", "SignalRGB"), ("iCUE", "iCUE"), ("RGBFusion", "RGB Fusion"), ("GigabyteControlCenter", "Gigabyte Control Center"), ("OpenRGB", "OpenRGB") })
+        {
+            try { if (Process.GetProcessesByName(proc).Length > 0) hits.Add(name); } catch { }
+        }
+        return hits.Count == 0 ? null : string.Join(" and ", hits.Distinct());
+    }
+
+    void Loop()
+    {
+        var sw = Stopwatch.StartNew();
+        double last = 0, fpsT = 0;
+        int frames = 0;
+        long nextPoll = 0;
+        reconnectNow = true;
+        while (running)
+        {
+            double frameStart = sw.Elapsed.TotalSeconds;
+            long now = Environment.TickCount64;
+
+            bool busy = connectTask != null && !connectTask.IsCompleted;
+            if (!busy && reconnectNow && !Suspended)
+            {
+                reconnectNow = false;
+                connectTask = Task.Run(Connect);
+                busy = true;
+            }
+            if (!busy && !Suspended && Client.Connected && now >= nextPoll)
+            {
+                nextPoll = now + 2000;
+                try { Client.Poll(); } catch { Client.Close(); }
+                if (Client.DeviceListChanged) { Client.DeviceListChanged = false; connectTask = Task.Run(Connect); }
+            }
+
+            float dt = (float)Math.Min(0.1, frameStart - last);
+            last = frameStart;
+            lock (Sync) Render(frameStart, dt);
+            if (!Paused && !Suspended) Send();
+
+            frames++;
+            if (frameStart - fpsT >= 1) { Fps = (float)(frames / (frameStart - fpsT)); frames = 0; fpsT = frameStart; }
+
+            double target = 1.0 / Math.Clamp(Config.Fps, 10, 120);
+            double wait = target - (sw.Elapsed.TotalSeconds - frameStart);
+            if (wait > 0) Thread.Sleep(TimeSpan.FromSeconds(wait));
+        }
+    }
+
+    void Render(double t, float dt)
+    {
+        ctx.T = t;
+        ctx.Dt = dt;
+        bool needAudio = false, needScreen = false, needKeys = false, needSensors = false;
+        foreach (var l in Active.Layers)
+        {
+            if (!l.Enabled) continue;
+            needAudio |= l.Effect.UsesAudio;
+            needScreen |= l.Effect.UsesScreen;
+            needKeys |= l.Effect.UsesKeys;
+            needSensors |= l.Effect.UsesSensors;
+        }
+        if (needAudio) audio.Snapshot(ctx.Audio, dt);
+        if (needScreen) { screen.Want(); screen.Snapshot(ctx.Screen); }
+        if (needSensors) { sensors.Want(); sensors.Snapshot(ctx.Sys); }
+        NeedsKeys = needKeys;
+
+        foreach (var d in Devices) d.UpdateCanvasPositions();
+
+        ctx.Keys.Clear();
+        while (KeyHook.Pressed.TryDequeue(out int vk)) ctx.Keys.Add(KeyPosition(vk));
+
+        result.Fill(Rgba.Black);
+        foreach (var l in Active.Layers)
+        {
+            if (!l.Enabled || l.Opacity <= 0) continue;
+            scratch.Fill(Rgba.Black);
+            try { l.Effect.Render(scratch, ctx); } catch { continue; }
+            Composite(result, scratch, l.Opacity, l.Blend);
+        }
+        Array.Copy(result.Px, preview, preview.Length);
+
+        float gb = Config.Brightness;
+        foreach (var d in Devices)
+        {
+            float b = gb * d.Layout.Brightness * (d.Layout.Enabled ? 1 : 0);
+            for (int i = 0; i < d.LedCount; i++)
+            {
+                var p = d.CanvasPos[i];
+                var c = result.Sample(p.X, p.Y);
+                int r = Rgba.Byte(c.R * b), g = Rgba.Byte(c.G * b), bl = Rgba.Byte(c.B * b);
+                d.Shown[i] = Color.FromArgb(r, g, bl);
+                d.Out[i] = (uint)(r | (g << 8) | (bl << 16));
+            }
+        }
+        if (TestHeaders) RenderHeaderTest(t);
+    }
+
+    // ---- ARGB header test: D_LED1 red, D_LED2 blue, with a white dot walking along each ----
+
+    public volatile bool TestHeaders;
+    public string TestInfo = "";
+
+    void RenderHeaderTest(double t)
+    {
+        var info = new List<string>();
+        foreach (var d in Devices)
+        {
+            string zone = d.Zones.Count > 0 ? d.Zones[0].Name : "";
+            int header = zone == "D_LED1" ? 0 : zone == "D_LED2" ? 1 : -1;
+            int n = d.LedCount;
+            int dot = n == 0 ? -1 : (int)(t * 4) % n;   // 4 LEDs a second, easy to follow
+            uint baseCol = header == 0 ? 0x000060u : header == 1 ? 0x600000u : 0;   // dim red / dim blue (Out is 0xBBGGRR)
+            for (int i = 0; i < n; i++)
+            {
+                uint c = header < 0 ? 0 : i == dot ? 0xFFFFFFu : baseCol;
+                d.Out[i] = c;
+                d.Shown[i] = Color.FromArgb((int)(c & 0xFF), (int)((c >> 8) & 0xFF), (int)((c >> 16) & 0xFF));
+            }
+            if (header >= 0) info.Add($"D_LED{header + 1} {(header == 0 ? "red" : "blue")}: {n} LEDs, white dot at {dot + 1}");
+        }
+        TestInfo = info.Count == 0 ? "LED test: no ARGB headers found" : "LED test · " + string.Join(" · ", info);
+    }
+
+    PointF KeyPosition(int vk)
+    {
+        var name = KeyHook.OpenRgbName(vk);
+        RgbDevice kb = null;
+        foreach (var d in Devices)
+        {
+            if (!d.Layout.Enabled) continue;
+            int i = d.FindKey(name);
+            if (i >= 0) return d.CanvasPos[i];
+            if (kb == null && d.IsKeyboard && d.LedCount > 0) kb = d;
+        }
+        if (kb != null) return kb.CanvasPos[ctx.Rnd.Next(kb.LedCount)];
+        return new PointF((float)ctx.Rnd.NextDouble() * CW, (float)ctx.Rnd.NextDouble() * CH);
+    }
+
+    static void Composite(Canvas dst, Canvas src, float opacity, string blend)
+    {
+        var d = dst.Px; var s = src.Px;
+        for (int i = 0; i < d.Length; i++)
+        {
+            var sc = s[i];
+            float a = sc.A * opacity;
+            if (a <= 0) continue;
+            var dc = d[i];
+            Rgba target = blend switch
+            {
+                "Add" => new Rgba(MathF.Min(1, dc.R + sc.R), MathF.Min(1, dc.G + sc.G), MathF.Min(1, dc.B + sc.B)),
+                "Screen" => new Rgba(1 - (1 - dc.R) * (1 - sc.R), 1 - (1 - dc.G) * (1 - sc.G), 1 - (1 - dc.B) * (1 - sc.B)),
+                "Multiply" => new Rgba(dc.R * sc.R, dc.G * sc.G, dc.B * sc.B),
+                "Lighten" => new Rgba(MathF.Max(dc.R, sc.R), MathF.Max(dc.G, sc.G), MathF.Max(dc.B, sc.B)),
+                _ => sc,
+            };
+            d[i] = Rgba.Lerp(dc, target, MathF.Min(1, a)).WithA(1);
+        }
+    }
+
+    // ---- one sender thread per driver: a slow device never holds up rendering or other devices ----
+
+    sealed class Worker
+    {
+        const int FailLimit = 30;   // this many failed frames in a row = the device has stopped responding
+
+        public Drivers.IRgbDriver Driver;
+        public List<RgbDevice> Devices;
+        public LightEngine Eng;
+        public readonly AutoResetEvent Wake = new(false);
+        public volatile bool Run = true;
+        // Rate = frames that really reached the device per second; Ms = average time one of those frames took
+        public volatile float Rate, Ms;
+        public Thread Thread;
+
+        public void Loop()
+        {
+            var last = new Dictionary<RgbDevice, uint[]>();
+            int sends = 0, fails = 0;
+            double busyMs = 0;
+            long t0 = Environment.TickCount64;
+            var sw = new Stopwatch();
+            while (Run)
+            {
+                Wake.WaitOne(250);
+                if (!Run) break;
+                // the 250 ms timeout must not sneak frames out while paused or while Windows sleeps
+                if (Eng.Paused || Eng.Suspended) { last.Clear(); continue; }
+                bool wrote = false, failed = false;
+                sw.Restart();
+                foreach (var d in Devices)
+                {
+                    uint[] snap;
+                    lock (Eng.Sync)
+                    {
+                        if (!d.Layout.Enabled || d.LedCount == 0) continue;
+                        snap = (uint[])d.Out.Clone();
+                    }
+                    if (!Driver.AlwaysSend && last.TryGetValue(d, out var prev) && prev.AsSpan().SequenceEqual(snap)) continue;
+                    try
+                    {
+                        wrote |= Driver.Send(d, snap);
+                        last[d] = snap;
+                    }
+                    catch { failed = true; last.Remove(d); }
+                }
+                if (wrote)
+                {
+                    try { Driver.Flush(); }
+                    catch { failed = true; last.Clear(); }
+                }
+                if (wrote && !failed) { sends++; busyMs += sw.Elapsed.TotalMilliseconds; }
+
+                if (!failed) fails = 0;
+                else if (++fails >= FailLimit) { fails = 0; Eng.DeviceFailed(Driver.Name); }
+
+                long now = Environment.TickCount64;
+                if (now - t0 >= 1000)
+                {
+                    Rate = sends * 1000f / (now - t0);
+                    Ms = sends > 0 ? (float)(busyMs / sends) : 0;
+                    sends = 0; busyMs = 0; t0 = now;
+                }
+            }
+        }
+    }
+
+    readonly List<Worker> workers = new();
+    readonly object workersLock = new();
+    // read-only copy for the render thread and the status bar, so they never wait on a worker being stopped
+    volatile Worker[] activeWorkers = Array.Empty<Worker>();
+
+    void StartWorkers()
+    {
+        lock (workersLock)
+        {
+            if (Suspended) return;   // Windows went to sleep while devices were being found
+            foreach (var drv in drivers)
+            {
+                List<RgbDevice> devs;
+                lock (Sync) devs = Devices.Where(d => d.Driver == drv).ToList();
+                if (devs.Count == 0) continue;
+                var w = new Worker { Driver = drv, Devices = devs, Eng = this };
+                w.Thread = new Thread(w.Loop) { IsBackground = true, Name = "GlowForge " + drv.Name, Priority = ThreadPriority.AboveNormal };
+                workers.Add(w);
+                w.Thread.Start();
+            }
+            activeWorkers = workers.ToArray();
+        }
+    }
+
+    void StopWorkers()
+    {
+        lock (workersLock)
+        {
+            activeWorkers = Array.Empty<Worker>();
+            foreach (var w in workers) { w.Run = false; w.Wake.Set(); }
+            foreach (var w in workers) w.Thread.Join(2000);
+            workers.Clear();
+        }
+    }
+
+    // A driver kept failing: say so and rescan (at most every 15 s, so an unplugged device doesn't cause a rescan loop).
+    long nextAutoReconnect;
+    volatile string failNote;
+
+    void DeviceFailed(string driverName)
+    {
+        long now = Environment.TickCount64;
+        if (now < Interlocked.Read(ref nextAutoReconnect)) return;
+        Interlocked.Exchange(ref nextAutoReconnect, now + 15000);
+        failNote = $"⚠ {driverName} stopped responding, rescanned";
+        Status = $"⚠ {driverName} stopped responding — rescanning devices…";
+        Reconnect();
+    }
+
+    public string LedReport =>
+        string.Join(" · ", activeWorkers.Select(w => $"{w.Driver.Name} {w.Rate:0}/s ({w.Ms:0.0} ms)"));
+
+    void Send()
+    {
+        if (connectTask != null && !connectTask.IsCompleted) return;
+        foreach (var w in activeWorkers) w.Wake.Set();
+        if (!Client.Connected) return;
+        RgbDevice[] devs;
+        lock (Sync) devs = Devices.Where(d => d.Driver == null && !d.IsDemo).ToArray();
+        foreach (var d in devs)
+        {
+            if (!d.Layout.Enabled || d.LedCount == 0) continue;
+            if (d.LastSent != null && d.LastSent.AsSpan().SequenceEqual(d.Out)) continue;
+            try { Client.UpdateLeds(d.Index, d.Out); }
+            catch { Client.Close(); Status = "Lost connection to OpenRGB — use Settings > Rescan devices"; return; }
+            d.LastSent = (uint[])d.Out.Clone();
+        }
+    }
+
+    public void CopyPreview(Bitmap bmp)
+    {
+        var data = bmp.LockBits(new Rectangle(0, 0, CW, CH), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            unsafe
+            {
+                lock (Sync)
+                {
+                    for (int y = 0; y < CH; y++)
+                    {
+                        byte* row = (byte*)data.Scan0 + y * data.Stride;
+                        for (int x = 0; x < CW; x++)
+                        {
+                            var p = preview[y * CW + x];
+                            row[x * 4] = (byte)Rgba.Byte(p.B);
+                            row[x * 4 + 1] = (byte)Rgba.Byte(p.G);
+                            row[x * 4 + 2] = (byte)Rgba.Byte(p.R);
+                            row[x * 4 + 3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+        finally { bmp.UnlockBits(data); }
+    }
+
+    // Windows is going to sleep: turn the lights off and stop talking to the devices.
+    public void Sleep()
+    {
+        Suspended = true;
+        // a rescan that's halfway through would start new senders after the blackout: let it finish first
+        try { connectTask?.Wait(3000); } catch { }
+        Blackout();
+    }
+
+    // Windows woke up: controllers may have reset to their own effects (or lost their LED counts),
+    // so find and set up every device again instead of carrying on with old handles.
+    public void Wake()
+    {
+        Suspended = false;
+        Reconnect();
+    }
+
+    // Turn devices off before quitting so they don't freeze on the last frame.
+    public void Blackout()
+    {
+        StopWorkers();
+        lock (Sync)
+            foreach (var d in Devices)
+            {
+                if (d.IsDemo || !d.Layout.Enabled || d.LedCount == 0) continue;
+                try
+                {
+                    var off = new uint[d.LedCount];
+                    if (d.Driver is Drivers.GigabyteGpuDriver g) g.ResetThrottle();
+                    if (d.Driver is Drivers.GigabyteFusion2Driver f) f.ResetThrottle();
+                    if (d.Driver != null) { d.Driver.Send(d, off); d.Driver.Flush(); }
+                    else if (Client.Connected) Client.UpdateLeds(d.Index, off);
+                }
+                catch { }
+            }
+    }
+
+    public void Dispose()
+    {
+        running = false;
+        thread?.Join(1000);
+        Blackout();
+        foreach (var d in drivers) { try { d.Close(); } catch { } }
+        timeEndPeriod(1);
+        audio.Dispose();
+        screen.Dispose();
+        sensors.Dispose();
+        Client.Dispose();
+    }
+}

@@ -1,0 +1,718 @@
+namespace GlowForge.Engine;
+
+public sealed class AudioState
+{
+    public readonly float[] Bands = new float[32];
+    public float Bass, Mid, High, Level;
+}
+
+public sealed class ScreenState
+{
+    public int W, H;
+    public Rgba[] Px = Array.Empty<Rgba>();
+    public Rgba Avg;
+}
+
+public sealed class SensorState
+{
+    public float Cpu, GpuLoad, GpuTemp;
+}
+
+public sealed class Ctx
+{
+    public double T;
+    public float Dt;
+    public readonly Random Rnd = new();
+    public readonly AudioState Audio = new();
+    public readonly ScreenState Screen = new();
+    public readonly SensorState Sys = new();
+    public readonly List<PointF> Keys = new();
+}
+
+public abstract class Effect
+{
+    public abstract string Id { get; }
+    public abstract string Name { get; }
+    public virtual string Category => "Ambient";
+    public virtual bool UsesAudio => false;
+    public virtual bool UsesScreen => false;
+    public virtual bool UsesKeys => false;
+    public virtual bool UsesSensors => false;
+    public readonly List<Param> Params = new();
+
+    protected FloatParam F(string key, string label, float min, float max, float val)
+    { var p = new FloatParam { Key = key, Label = label, Min = min, Max = max, Value = val }; Params.Add(p); return p; }
+    protected ColorParam C(string key, string label, Color c)
+    { var p = new ColorParam { Key = key, Label = label, Value = c }; Params.Add(p); return p; }
+    protected BoolParam B(string key, string label, bool v)
+    { var p = new BoolParam { Key = key, Label = label, Value = v }; Params.Add(p); return p; }
+    protected ChoiceParam Ch(string key, string label, int idx, params string[] opts)
+    { var p = new ChoiceParam { Key = key, Label = label, Index = idx, Options = opts }; Params.Add(p); return p; }
+
+    public abstract void Render(Canvas c, Ctx k);
+}
+
+public static class Effects
+{
+    static readonly Func<Effect>[] Makers =
+    {
+        () => new SolidFx(), () => new RainbowWaveFx(), () => new SpiralFx(), () => new GradientFx(),
+        () => new BreathingFx(), () => new ColorCycleFx(), () => new PlasmaFx(), () => new AuroraFx(),
+        () => new FireFx(), () => new RainFx(), () => new TwinkleFx(), () => new SweepFx(),
+        () => new SpectrumFx(), () => new PulseFx(), () => new AudioRainbowFx(),
+        () => new ScreenFx(),
+        () => new RippleFx(), () => new KeyGlowFx(),
+        () => new SystemFx(),
+    };
+
+    public static readonly List<Effect> Catalog = Makers.Select(m => m()).ToList();
+
+    public static Effect Create(string id)
+    {
+        int i = Catalog.FindIndex(e => e.Id == id);
+        return i >= 0 ? Makers[i]() : null;
+    }
+}
+
+// ---------------- Ambient ----------------
+
+sealed class SolidFx : Effect
+{
+    public override string Id => "solid";
+    public override string Name => "Solid Color";
+    readonly ColorParam col;
+    public SolidFx() { col = C("color", "Color", Color.FromArgb(120, 60, 255)); }
+    public override void Render(Canvas c, Ctx k) => c.Fill(Rgba.From(col.Value));
+}
+
+sealed class RainbowWaveFx : Effect
+{
+    public override string Id => "rainbow";
+    public override string Name => "Rainbow Wave";
+    readonly FloatParam speed, size, angle, sat;
+    public RainbowWaveFx()
+    {
+        speed = F("speed", "Speed", -2, 2, 0.3f);
+        size = F("size", "Size", 0.1f, 4, 1);
+        angle = F("angle", "Angle", 0, 360, 0);
+        sat = F("sat", "Saturation", 0, 1, 1);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        float a = angle.Value * MathF.PI / 180, ca = MathF.Cos(a), sa = MathF.Sin(a);
+        float off = (float)(k.T * speed.Value), inv = 1f / (c.W * size.Value);
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+                c.Px[y * c.W + x] = Rgba.Hsv((x * ca + y * sa) * inv - off, sat.Value, 1);
+    }
+}
+
+sealed class SpiralFx : Effect
+{
+    public override string Id => "spiral";
+    public override string Name => "Spiral Rainbow";
+    readonly FloatParam speed, twist, cx, cy;
+    public SpiralFx()
+    {
+        speed = F("speed", "Speed", -2, 2, 0.3f);
+        twist = F("twist", "Twist", -5, 5, 1.5f);
+        cx = F("cx", "Center X", 0, 1, 0.5f);
+        cy = F("cy", "Center Y", 0, 1, 0.5f);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        float ox = cx.Value * c.W, oy = cy.Value * c.H, off = (float)(k.T * speed.Value);
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+            {
+                float dx = x - ox, dy = y - oy;
+                float ang = MathF.Atan2(dy, dx) / (2 * MathF.PI);
+                float r = MathF.Sqrt(dx * dx + dy * dy) / c.W;
+                c.Px[y * c.W + x] = Rgba.Hsv(ang + r * twist.Value - off, 1, 1);
+            }
+    }
+}
+
+sealed class GradientFx : Effect
+{
+    public override string Id => "gradient";
+    public override string Name => "Gradient";
+    readonly ColorParam a, b;
+    readonly FloatParam angle, speed, size;
+    public GradientFx()
+    {
+        a = C("a", "Color A", Color.FromArgb(255, 0, 140));
+        b = C("b", "Color B", Color.FromArgb(0, 160, 255));
+        angle = F("angle", "Angle", 0, 360, 0);
+        speed = F("speed", "Scroll speed", -1, 1, 0.1f);
+        size = F("size", "Size", 0.2f, 4, 1);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        var ca = Rgba.From(a.Value); var cb = Rgba.From(b.Value);
+        float r = angle.Value * MathF.PI / 180, cs = MathF.Cos(r), sn = MathF.Sin(r);
+        float off = (float)(k.T * speed.Value), inv = 1f / (c.W * size.Value);
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+            {
+                float d = (x * cs + y * sn) * inv - off;
+                d -= MathF.Floor(d);
+                float t = d < 0.5f ? d * 2 : 2 - d * 2;
+                c.Px[y * c.W + x] = Rgba.Lerp(ca, cb, t);
+            }
+    }
+}
+
+sealed class BreathingFx : Effect
+{
+    public override string Id => "breathing";
+    public override string Name => "Breathing";
+    readonly ColorParam col;
+    readonly FloatParam speed, low;
+    readonly BoolParam random;
+    float hue; int lastCycle = -1;
+    public BreathingFx()
+    {
+        col = C("color", "Color", Color.FromArgb(0, 180, 255));
+        speed = F("speed", "Breaths per second", 0.05f, 2, 0.3f);
+        low = F("low", "Lowest brightness", 0, 1, 0.05f);
+        random = B("random", "New random color each breath", false);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        double ph = k.T * speed.Value;
+        int cycle = (int)Math.Floor(ph);
+        if (cycle != lastCycle) { lastCycle = cycle; hue = (float)k.Rnd.NextDouble(); }
+        float v = low.Value + (1 - low.Value) * (0.5f - 0.5f * MathF.Cos((float)(ph - cycle) * 2 * MathF.PI));
+        var baseC = random.Value ? Rgba.Hsv(hue, 1, 1) : Rgba.From(col.Value);
+        c.Fill(baseC.Scale(v));
+    }
+}
+
+sealed class ColorCycleFx : Effect
+{
+    public override string Id => "cycle";
+    public override string Name => "Color Cycle";
+    readonly FloatParam speed, sat;
+    public ColorCycleFx()
+    {
+        speed = F("speed", "Speed", 0.01f, 1, 0.08f);
+        sat = F("sat", "Saturation", 0, 1, 1);
+    }
+    public override void Render(Canvas c, Ctx k) => c.Fill(Rgba.Hsv((float)(k.T * speed.Value), sat.Value, 1));
+}
+
+sealed class PlasmaFx : Effect
+{
+    public override string Id => "plasma";
+    public override string Name => "Plasma";
+    readonly FloatParam speed, scale, hueShift;
+    public PlasmaFx()
+    {
+        speed = F("speed", "Speed", 0, 3, 0.8f);
+        scale = F("scale", "Scale", 0.2f, 3, 1);
+        hueShift = F("hue", "Hue shift", 0, 1, 0);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        float t = (float)(k.T * speed.Value), s = 0.06f / scale.Value;
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+            {
+                float fx = x * s, fy = y * s;
+                float v = MathF.Sin(fx + t) + MathF.Sin((fy + t) * 0.5f) + MathF.Sin((fx + fy + t) * 0.5f)
+                        + MathF.Sin(MathF.Sqrt(fx * fx + fy * fy + 1) + t);
+                c.Px[y * c.W + x] = Rgba.Hsv(v / 8f + hueShift.Value + t * 0.02f, 1, 1);
+            }
+    }
+}
+
+sealed class AuroraFx : Effect
+{
+    public override string Id => "aurora";
+    public override string Name => "Aurora";
+    readonly FloatParam speed, hueShift, glow;
+    public AuroraFx()
+    {
+        speed = F("speed", "Speed", 0, 3, 0.6f);
+        hueShift = F("hue", "Hue shift", -0.5f, 0.5f, 0);
+        glow = F("glow", "Background glow", 0, 0.5f, 0.08f);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        float t = (float)(k.T * speed.Value);
+        var sky = new Rgba(0.02f, 0.03f, 0.12f).Scale(glow.Value / 0.08f);
+        for (int x = 0; x < c.W; x++)
+        {
+            float fx = (float)x / c.W;
+            float w1 = MathF.Sin(fx * 6 + t * 0.6f + MathF.Sin(fx * 3 - t * 0.4f) * 1.5f);
+            float w2 = MathF.Sin(fx * 11 - t * 0.5f + 1.3f);
+            float center = 0.5f + 0.18f * w1 + 0.07f * w2;
+            float hue = 0.36f + 0.16f * MathF.Sin(fx * 4 + t * 0.3f) + hueShift.Value;
+            float flick = 0.75f + 0.25f * MathF.Sin(fx * 23 + t * 2.1f);
+            for (int y = 0; y < c.H; y++)
+            {
+                float d = (float)y / c.H - center;
+                float i = MathF.Exp(-d * d * 30) * flick;
+                var col = Rgba.Hsv(hue + d * 0.4f, 0.85f, 1).Scale(i);
+                c.Px[y * c.W + x] = new Rgba(MathF.Min(1, col.R + sky.R), MathF.Min(1, col.G + sky.G), MathF.Min(1, col.B + sky.B));
+            }
+        }
+    }
+}
+
+sealed class FireFx : Effect
+{
+    public override string Id => "fire";
+    public override string Name => "Fire";
+    readonly FloatParam height, speed;
+    readonly ChoiceParam palette;
+    float[] heat; float acc;
+    public FireFx()
+    {
+        height = F("height", "Flame height", 0.1f, 1, 0.5f);
+        speed = F("speed", "Speed", 0.2f, 3, 1);
+        palette = Ch("palette", "Colors", 0, "Classic", "Blue", "Green", "Purple");
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        if (heat == null || heat.Length != c.W * c.H) heat = new float[c.W * c.H];
+        acc += k.Dt * 60 * speed.Value;
+        float cool = 1f / (c.H * height.Value * 0.9f + 1);
+        while (acc >= 1)
+        {
+            acc -= 1;
+            for (int x = 0; x < c.W; x++) heat[(c.H - 1) * c.W + x] = 0.75f + (float)k.Rnd.NextDouble() * 0.25f;
+            for (int y = 0; y < c.H - 1; y++)
+                for (int x = 0; x < c.W; x++)
+                {
+                    int sx = Math.Clamp(x + k.Rnd.Next(-1, 2), 0, c.W - 1);
+                    float v = heat[(y + 1) * c.W + sx] - (float)k.Rnd.NextDouble() * cool * 2;
+                    heat[y * c.W + x] = MathF.Max(0, v);
+                }
+        }
+        for (int i = 0; i < heat.Length; i++)
+        {
+            float h = heat[i];
+            float r = Math.Clamp(h * 3, 0, 1), g = Math.Clamp(h * 3 - 1, 0, 1), b = Math.Clamp(h * 3 - 2, 0, 1);
+            c.Px[i] = palette.Index switch
+            {
+                1 => new Rgba(b, g, r),
+                2 => new Rgba(g * 0.6f, r, b),
+                3 => new Rgba(r * 0.8f, b, r),
+                _ => new Rgba(r, g, b),
+            };
+        }
+    }
+}
+
+sealed class RainFx : Effect
+{
+    public override string Id => "rain";
+    public override string Name => "Digital Rain";
+    readonly ColorParam col;
+    readonly FloatParam speed, density, trail;
+    float[] buf; float[] heads, speeds;
+    public RainFx()
+    {
+        col = C("color", "Color", Color.FromArgb(0, 255, 70));
+        speed = F("speed", "Speed", 0.1f, 3, 1);
+        density = F("density", "Density", 0.05f, 1, 0.4f);
+        trail = F("trail", "Trail length", 0.1f, 2, 0.6f);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        int cols = c.W / 3;
+        if (buf == null || buf.Length != c.W * c.H)
+        {
+            buf = new float[c.W * c.H];
+            heads = new float[cols]; speeds = new float[cols];
+            for (int i = 0; i < cols; i++) { heads[i] = -(float)k.Rnd.NextDouble() * c.H * 3; speeds[i] = 0.5f + (float)k.Rnd.NextDouble(); }
+        }
+        float decay = MathF.Exp(-k.Dt / (0.25f * trail.Value));
+        for (int i = 0; i < buf.Length; i++) buf[i] *= decay;
+        for (int ci = 0; ci < cols; ci++)
+        {
+            float old = heads[ci];
+            heads[ci] += speeds[ci] * speed.Value * k.Dt * c.H * 0.8f;
+            for (int y = Math.Max(0, (int)old); y <= Math.Min(c.H - 1, (int)heads[ci]); y++)
+                for (int dx = 0; dx < 3; dx++) buf[y * c.W + ci * 3 + dx] = 1;
+            if (heads[ci] > c.H + 10)
+            {
+                heads[ci] = k.Rnd.NextDouble() < density.Value ? -(float)k.Rnd.NextDouble() * 20 : -c.H * (1 + (float)k.Rnd.NextDouble() * 3);
+                speeds[ci] = 0.5f + (float)k.Rnd.NextDouble();
+            }
+        }
+        var cc = Rgba.From(col.Value);
+        for (int i = 0; i < buf.Length; i++)
+        {
+            float v = buf[i];
+            c.Px[i] = v > 0.97f ? Rgba.Lerp(cc, new Rgba(1, 1, 1), 0.6f) : cc.Scale(v);
+        }
+    }
+}
+
+sealed class TwinkleFx : Effect
+{
+    public override string Id => "twinkle";
+    public override string Name => "Twinkle Stars";
+    readonly ColorParam col, bg;
+    readonly FloatParam density, life;
+    readonly BoolParam random;
+    readonly List<(float x, float y, float age, float life, float hue)> stars = new();
+    float spawn;
+    public TwinkleFx()
+    {
+        col = C("color", "Star color", Color.White);
+        bg = C("bg", "Background", Color.FromArgb(5, 0, 25));
+        density = F("density", "Density", 0.1f, 5, 1.5f);
+        life = F("life", "Twinkle time (s)", 0.2f, 4, 1.2f);
+        random = B("random", "Random colors", true);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        c.Fill(Rgba.From(bg.Value));
+        spawn += k.Dt * density.Value * 12;
+        while (spawn >= 1 && stars.Count < 200)
+        {
+            spawn -= 1;
+            stars.Add(((float)k.Rnd.NextDouble() * c.W, (float)k.Rnd.NextDouble() * c.H, 0,
+                life.Value * (0.6f + (float)k.Rnd.NextDouble() * 0.8f), (float)k.Rnd.NextDouble()));
+        }
+        var sc = Rgba.From(col.Value);
+        for (int s = stars.Count - 1; s >= 0; s--)
+        {
+            var st = stars[s];
+            st.age += k.Dt;
+            if (st.age >= st.life) { stars.RemoveAt(s); continue; }
+            stars[s] = st;
+            float b = MathF.Sin(MathF.PI * st.age / st.life);
+            var color = random.Value ? Rgba.Hsv(st.hue, 0.8f, 1) : sc;
+            Blob(c, st.x, st.y, 4, color, b);
+        }
+    }
+    internal static void Blob(Canvas c, float cx, float cy, float r, Rgba color, float b)
+    {
+        int x0 = Math.Max(0, (int)(cx - r)), x1 = Math.Min(c.W - 1, (int)(cx + r));
+        int y0 = Math.Max(0, (int)(cy - r)), y1 = Math.Min(c.H - 1, (int)(cy + r));
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+                float f = 1 - MathF.Sqrt(dx * dx + dy * dy) / r;
+                if (f <= 0) continue;
+                ref var p = ref c.Px[y * c.W + x];
+                float w = f * b;
+                p = new Rgba(MathF.Min(1, p.R + color.R * w), MathF.Min(1, p.G + color.G * w), MathF.Min(1, p.B + color.B * w), MathF.Max(p.A, w));
+            }
+    }
+}
+
+sealed class SweepFx : Effect
+{
+    public override string Id => "sweep";
+    public override string Name => "Sweep";
+    readonly ColorParam col;
+    readonly FloatParam speed, width;
+    readonly ChoiceParam dir;
+    readonly BoolParam rainbow;
+    public SweepFx()
+    {
+        col = C("color", "Color", Color.White);
+        speed = F("speed", "Speed", 0.05f, 3, 0.6f);
+        width = F("width", "Width", 2, 60, 14);
+        dir = Ch("dir", "Direction", 0, "Left to right", "Right to left", "Top to bottom", "Bottom to top", "Bounce");
+        rainbow = B("rainbow", "Rainbow color", false);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        bool vert = dir.Index == 2 || dir.Index == 3;
+        float len = vert ? c.H : c.W, span = len + width.Value * 2;
+        float ph = (float)(k.T * speed.Value);
+        float pos = dir.Index == 4 ? (1 - MathF.Abs(ph % 2 - 1)) * span : (ph - MathF.Floor(ph)) * span;
+        pos -= width.Value;
+        if (dir.Index == 1 || dir.Index == 3) pos = len - pos;
+        var cc = rainbow.Value ? Rgba.Hsv(ph * 0.3f, 1, 1) : Rgba.From(col.Value);
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+            {
+                float d = MathF.Abs((vert ? y : x) - pos) / (width.Value * 0.5f);
+                float a = MathF.Max(0, 1 - d * d);
+                c.Px[y * c.W + x] = cc.WithA(a);
+            }
+    }
+}
+
+// ---------------- Audio ----------------
+
+sealed class SpectrumFx : Effect
+{
+    public override string Id => "spectrum";
+    public override string Name => "Audio Spectrum";
+    public override string Category => "Audio";
+    public override bool UsesAudio => true;
+    readonly ColorParam low, high;
+    readonly FloatParam sens;
+    readonly BoolParam mirror;
+    readonly ChoiceParam style;
+    public SpectrumFx()
+    {
+        low = C("low", "Bottom color", Color.FromArgb(0, 200, 255));
+        high = C("high", "Top color", Color.FromArgb(255, 0, 120));
+        sens = F("sens", "Sensitivity", 0.3f, 3, 1.2f);
+        mirror = B("mirror", "Mirror from center", true);
+        style = Ch("style", "Style", 0, "Bars", "Glow");
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        var lo = Rgba.From(low.Value); var hi = Rgba.From(high.Value);
+        var bands = k.Audio.Bands;
+        for (int x = 0; x < c.W; x++)
+        {
+            float fx = (x + 0.5f) / c.W;
+            if (mirror.Value) fx = MathF.Abs(fx - 0.5f) * 2;
+            float bf = fx * (bands.Length - 1);
+            int b0 = (int)bf, b1 = Math.Min(b0 + 1, bands.Length - 1);
+            float raw = bands[b0] + (bands[b1] - bands[b0]) * (bf - b0);
+            float lvl = Math.Clamp((raw - 0.12f) / 0.88f * sens.Value, 0, 1);
+            for (int y = 0; y < c.H; y++)
+            {
+                float hy = 1 - (y + 0.5f) / c.H;
+                if (style.Index == 0)
+                    c.Px[y * c.W + x] = hy <= lvl ? Rgba.Lerp(lo, hi, hy) : Rgba.Clear;
+                else
+                    c.Px[y * c.W + x] = Rgba.Lerp(lo, hi, fx).WithA(lvl);
+            }
+        }
+    }
+}
+
+sealed class PulseFx : Effect
+{
+    public override string Id => "pulse";
+    public override string Name => "Audio Pulse";
+    public override string Category => "Audio";
+    public override bool UsesAudio => true;
+    readonly ColorParam col;
+    readonly FloatParam sens;
+    readonly ChoiceParam band, mode;
+    readonly BoolParam rainbow;
+    float hue;
+    public PulseFx()
+    {
+        col = C("color", "Color", Color.FromArgb(255, 30, 60));
+        sens = F("sens", "Sensitivity", 0.3f, 3, 1.3f);
+        band = Ch("band", "React to", 0, "Bass", "Mids", "Highs", "Everything");
+        mode = Ch("mode", "Mode", 0, "Flash", "Ring from center");
+        rainbow = B("rainbow", "Shift color on beats", false);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        var a = k.Audio;
+        float raw = band.Index switch { 0 => a.Bass, 1 => a.Mid, 2 => a.High, _ => a.Level };
+        float lvl = MathF.Pow(Math.Clamp((raw - 0.25f) / 0.6f * sens.Value, 0, 1), 1.5f);
+        hue += lvl * k.Dt * 0.6f;
+        var cc = rainbow.Value ? Rgba.Hsv(hue, 1, 1) : Rgba.From(col.Value);
+        if (mode.Index == 0) { c.Fill(cc.WithA(lvl)); return; }
+        float maxR = MathF.Sqrt(c.W * c.W + c.H * c.H) / 2, r = lvl * maxR;
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+            {
+                float d = MathF.Sqrt((x - c.W / 2f) * (x - c.W / 2f) + (y - c.H / 2f) * (y - c.H / 2f));
+                float f = d < r ? 0.35f + 0.65f * (d / MathF.Max(1, r)) : MathF.Max(0, 1 - (d - r) / 6);
+                c.Px[y * c.W + x] = cc.WithA(f * MathF.Min(1, lvl * 2));
+            }
+    }
+}
+
+sealed class AudioRainbowFx : Effect
+{
+    public override string Id => "audiorainbow";
+    public override string Name => "Music Rainbow";
+    public override string Category => "Audio";
+    public override bool UsesAudio => true;
+    readonly FloatParam speed, boost, minB;
+    double phase;
+    public AudioRainbowFx()
+    {
+        speed = F("speed", "Base speed", 0, 1, 0.1f);
+        boost = F("boost", "Bass boost", 0, 4, 1.5f);
+        minB = F("min", "Brightness when quiet", 0, 1, 0.2f);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        phase += k.Dt * (speed.Value + k.Audio.Bass * boost.Value);
+        float v = minB.Value + (1 - minB.Value) * Math.Clamp(k.Audio.Level * 1.6f, 0, 1);
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+                c.Px[y * c.W + x] = Rgba.Hsv((float)x / c.W - (float)phase, 1, v);
+    }
+}
+
+// ---------------- Screen ----------------
+
+sealed class ScreenFx : Effect
+{
+    public override string Id => "screen";
+    public override string Name => "Screen Ambience";
+    public override string Category => "Screen";
+    public override bool UsesScreen => true;
+    readonly ChoiceParam mode;
+    readonly FloatParam sat, smooth, gain;
+    Rgba[] prev;
+    public ScreenFx()
+    {
+        mode = Ch("mode", "Mode", 0, "Mirror screen", "Average color");
+        sat = F("sat", "Saturation boost", 0, 2, 1.3f);
+        gain = F("gain", "Brightness boost", 0.5f, 3, 1.2f);
+        smooth = F("smooth", "Smoothing", 0, 0.95f, 0.5f);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        var s = k.Screen;
+        if (prev == null || prev.Length != c.Px.Length) prev = new Rgba[c.Px.Length];
+        float keep = smooth.Value;
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+            {
+                Rgba col = s.Px.Length == 0 ? Rgba.Black
+                    : mode.Index == 1 ? s.Avg
+                    : Canvas.SampleArray(s.Px, s.W, s.H, (x + 0.5f) / c.W * s.W, (y + 0.5f) / c.H * s.H);
+                col.ToHsv(out float h, out float sa, out float v);
+                col = Rgba.Hsv(h, MathF.Min(1, sa * sat.Value), MathF.Min(1, v * gain.Value));
+                int i = y * c.W + x;
+                prev[i] = Rgba.Lerp(col, prev[i], keep);
+                c.Px[i] = prev[i].WithA(1);
+            }
+    }
+}
+
+// ---------------- Reactive ----------------
+
+sealed class RippleFx : Effect
+{
+    public override string Id => "ripple";
+    public override string Name => "Key Ripple";
+    public override string Category => "Reactive";
+    public override bool UsesKeys => true;
+    readonly ColorParam col;
+    readonly BoolParam random;
+    readonly FloatParam speed, width, life;
+    readonly List<(float x, float y, float age, Rgba c)> rings = new();
+    public RippleFx()
+    {
+        col = C("color", "Color", Color.White);
+        random = B("random", "Random color per key", true);
+        speed = F("speed", "Speed", 10, 200, 70);
+        width = F("width", "Ring width", 1, 20, 5);
+        life = F("life", "Fade time (s)", 0.2f, 3, 1);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        foreach (var p in k.Keys)
+            if (rings.Count < 40)
+                rings.Add((p.X, p.Y, 0, random.Value ? Rgba.Hsv((float)k.Rnd.NextDouble(), 1, 1) : Rgba.From(col.Value)));
+        for (int i = rings.Count - 1; i >= 0; i--)
+        {
+            var r = rings[i]; r.age += k.Dt;
+            if (r.age >= life.Value) rings.RemoveAt(i); else rings[i] = r;
+        }
+        c.Fill(Rgba.Clear);
+        if (rings.Count == 0) return;
+        float w = width.Value;
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+            {
+                float sr = 0, sg = 0, sb = 0, sa = 0;
+                foreach (var r in rings)
+                {
+                    float dx = x - r.x, dy = y - r.y;
+                    float d = MathF.Sqrt(dx * dx + dy * dy) - r.age * speed.Value;
+                    float f = MathF.Exp(-(d * d) / (w * w)) * (1 - r.age / life.Value);
+                    if (f < 0.01f) continue;
+                    sr += r.c.R * f; sg += r.c.G * f; sb += r.c.B * f; sa += f;
+                }
+                if (sa <= 0) continue;
+                float a = MathF.Min(1, sa);
+                c.Px[y * c.W + x] = new Rgba(sr / sa, sg / sa, sb / sa, a);
+            }
+    }
+}
+
+sealed class KeyGlowFx : Effect
+{
+    public override string Id => "keyglow";
+    public override string Name => "Key Glow";
+    public override string Category => "Reactive";
+    public override bool UsesKeys => true;
+    readonly ColorParam col;
+    readonly BoolParam random;
+    readonly FloatParam fade, size;
+    readonly List<(float x, float y, float age, Rgba c)> spots = new();
+    public KeyGlowFx()
+    {
+        col = C("color", "Color", Color.FromArgb(255, 160, 0));
+        random = B("random", "Random color per key", false);
+        fade = F("fade", "Fade time (s)", 0.1f, 4, 0.8f);
+        size = F("size", "Glow size", 1, 15, 3.5f);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        foreach (var p in k.Keys)
+            spots.Add((p.X, p.Y, 0, random.Value ? Rgba.Hsv((float)k.Rnd.NextDouble(), 1, 1) : Rgba.From(col.Value)));
+        c.Fill(Rgba.Clear);
+        for (int i = spots.Count - 1; i >= 0; i--)
+        {
+            var s = spots[i]; s.age += k.Dt;
+            if (s.age >= fade.Value) { spots.RemoveAt(i); continue; }
+            spots[i] = s;
+            TwinkleFx.Blob(c, s.x, s.y, size.Value, s.c, 1 - s.age / fade.Value);
+        }
+        for (int i = 0; i < c.Px.Length; i++)
+            if (c.Px[i].A > 0)
+            {
+                var p = c.Px[i];
+                float m = MathF.Max(p.R, MathF.Max(p.G, p.B));
+                if (m > 0) c.Px[i] = new Rgba(p.R / m, p.G / m, p.B / m, MathF.Min(1, m));
+            }
+    }
+}
+
+// ---------------- System ----------------
+
+sealed class SystemFx : Effect
+{
+    public override string Id => "system";
+    public override string Name => "System Monitor";
+    public override string Category => "System";
+    public override bool UsesSensors => true;
+    readonly ChoiceParam source, style;
+    readonly ColorParam low, high;
+    readonly FloatParam tmin, tmax;
+    float shown;
+    public SystemFx()
+    {
+        source = Ch("source", "Show", 0, "CPU load", "GPU load", "GPU temperature");
+        style = Ch("style", "Style", 0, "Color", "Bar");
+        low = C("low", "Low color", Color.FromArgb(0, 255, 80));
+        high = C("high", "High color", Color.FromArgb(255, 0, 0));
+        tmin = F("tmin", "Cool temp (°C)", 20, 70, 40);
+        tmax = F("tmax", "Hot temp (°C)", 50, 100, 80);
+    }
+    public override void Render(Canvas c, Ctx k)
+    {
+        float v = source.Index switch
+        {
+            0 => k.Sys.Cpu,
+            1 => k.Sys.GpuLoad,
+            _ => (k.Sys.GpuTemp - tmin.Value) / MathF.Max(1, tmax.Value - tmin.Value),
+        };
+        v = Math.Clamp(v, 0, 1);
+        shown += (v - shown) * MathF.Min(1, k.Dt * 3);
+        var col = Rgba.Lerp(Rgba.From(low.Value), Rgba.From(high.Value), shown);
+        if (style.Index == 0) { c.Fill(col); return; }
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+                c.Px[y * c.W + x] = (x + 0.5f) / c.W <= shown ? col : Rgba.Black;
+    }
+}

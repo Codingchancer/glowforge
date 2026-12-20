@@ -1,0 +1,405 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+
+namespace GlowForge.Engine;
+
+// ---------------- Audio: WASAPI loopback (whatever plays on the speakers) ----------------
+
+public sealed class AudioInput : IDisposable
+{
+    const int N = 2048, Bands = 32;
+    WasapiLoopbackCapture cap;
+    readonly float[] ring = new float[N];
+    int ringPos, fresh;
+    readonly float[] raw = new float[Bands];
+    readonly float[] smooth = new float[Bands];
+    readonly float[] re = new float[N], im = new float[N];
+    readonly object l = new();
+    long lastData, nextStart;
+
+    void EnsureStarted()
+    {
+        if (cap != null || Environment.TickCount64 < nextStart) return;
+        nextStart = Environment.TickCount64 + 5000;
+        try
+        {
+            cap = new WasapiLoopbackCapture();
+            cap.DataAvailable += OnData;
+            cap.RecordingStopped += (_, _) => { var c = cap; cap = null; try { c?.Dispose(); } catch { } };
+            cap.StartRecording();
+        }
+        catch { cap = null; }
+    }
+
+    void OnData(object sender, WaveInEventArgs e)
+    {
+        var c = cap;
+        if (c == null) return;
+        var fmt = c.WaveFormat;
+        int ch = fmt.Channels, bytes = fmt.BitsPerSample / 8;
+        if (bytes == 0) return;
+        int frames = e.BytesRecorded / (bytes * ch);
+        for (int i = 0; i < frames; i++)
+        {
+            float sum = 0;
+            for (int k = 0; k < ch; k++)
+            {
+                int off = (i * ch + k) * bytes;
+                sum += fmt.Encoding == WaveFormatEncoding.IeeeFloat || bytes == 4 && fmt.Encoding == WaveFormatEncoding.Extensible
+                    ? BitConverter.ToSingle(e.Buffer, off)
+                    : BitConverter.ToInt16(e.Buffer, off) / 32768f;
+            }
+            ring[ringPos] = sum / ch;
+            ringPos = (ringPos + 1) % N;
+        }
+        fresh += frames;
+        if (fresh >= 512) { fresh = 0; Analyze(fmt.SampleRate); }
+    }
+
+    void Analyze(int rate)
+    {
+        for (int i = 0; i < N; i++)
+        {
+            float w = 0.5f - 0.5f * MathF.Cos(2 * MathF.PI * i / (N - 1));
+            re[i] = ring[(ringPos + i) % N] * w;
+            im[i] = 0;
+        }
+        Fft(re, im);
+        float binHz = (float)rate / N;
+        var outB = new float[Bands];
+        for (int b = 0; b < Bands; b++)
+        {
+            float f0 = 40 * MathF.Pow(16000f / 40, (float)b / Bands);
+            float f1 = 40 * MathF.Pow(16000f / 40, (float)(b + 1) / Bands);
+            int i0 = Math.Max(1, (int)(f0 / binHz)), i1 = Math.Max(i0, Math.Min(N / 2 - 1, (int)(f1 / binHz)));
+            float m = 0;
+            for (int i = i0; i <= i1; i++) m = MathF.Max(m, MathF.Sqrt(re[i] * re[i] + im[i] * im[i]));
+            float db = 20 * MathF.Log10(m / (N / 4f) + 1e-9f);
+            // gentle tilt so highs (naturally quieter) still move the bars
+            db += b * 0.35f;
+            outB[b] = Math.Clamp((db + 65) / 55, 0, 1);
+        }
+        lock (l) { Array.Copy(outB, raw, Bands); lastData = Environment.TickCount64; }
+    }
+
+    static void Fft(float[] re, float[] im)
+    {
+        int n = re.Length;
+        for (int i = 1, j = 0; i < n; i++)
+        {
+            int bit = n >> 1;
+            for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) { (re[i], re[j]) = (re[j], re[i]); (im[i], im[j]) = (im[j], im[i]); }
+        }
+        for (int len = 2; len <= n; len <<= 1)
+        {
+            double ang = -2 * Math.PI / len;
+            float wr = (float)Math.Cos(ang), wi = (float)Math.Sin(ang);
+            for (int i = 0; i < n; i += len)
+            {
+                float cr = 1, ci = 0;
+                for (int k = 0; k < len / 2; k++)
+                {
+                    int a = i + k, b = a + len / 2;
+                    float tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+                    re[b] = re[a] - tr; im[b] = im[a] - ti;
+                    re[a] += tr; im[a] += ti;
+                    float nr = cr * wr - ci * wi;
+                    ci = cr * wi + ci * wr; cr = nr;
+                }
+            }
+        }
+    }
+
+    public void Snapshot(AudioState st, float dt)
+    {
+        EnsureStarted();
+        bool silent;
+        lock (l) silent = Environment.TickCount64 - lastData > 250;
+        float up = MathF.Min(1, dt * 30), down = MathF.Min(1, dt * 7);
+        lock (l)
+            for (int i = 0; i < Bands; i++)
+            {
+                float target = silent ? 0 : raw[i];
+                smooth[i] += (target - smooth[i]) * (target > smooth[i] ? up : down);
+                st.Bands[i] = smooth[i];
+            }
+        st.Bass = Avg(st.Bands, 0, 5);
+        st.Mid = Avg(st.Bands, 5, 16);
+        st.High = Avg(st.Bands, 16, Bands);
+        st.Level = Avg(st.Bands, 0, Bands);
+    }
+
+    static float Avg(float[] a, int from, int to)
+    {
+        float s = 0;
+        for (int i = from; i < to; i++) s += a[i];
+        return s / (to - from);
+    }
+
+    public void Dispose()
+    {
+        try { cap?.StopRecording(); } catch { }
+        try { cap?.Dispose(); } catch { }
+        cap = null;
+    }
+}
+
+// ---------------- Screen: small downscaled grab of the main monitor ----------------
+
+public sealed class ScreenInput : IDisposable
+{
+    public const int W = 64, H = 36;
+    readonly Rgba[] px = new Rgba[W * H];
+    readonly object l = new();
+    long wantedUntil;
+    volatile bool run = true;
+    Thread thread;
+
+    public void Want()
+    {
+        wantedUntil = Environment.TickCount64 + 1000;
+        if (thread == null)
+        {
+            thread = new Thread(Loop) { IsBackground = true, Name = "GlowForge screen" };
+            thread.Start();
+        }
+    }
+
+    void Loop()
+    {
+        IntPtr mdc = IntPtr.Zero, dib = IntPtr.Zero, bits = IntPtr.Zero;
+        while (run)
+        {
+            if (Environment.TickCount64 > wantedUntil) { Thread.Sleep(200); continue; }
+            try
+            {
+                IntPtr sdc = GetDC(IntPtr.Zero);
+                if (mdc == IntPtr.Zero)
+                {
+                    mdc = CreateCompatibleDC(sdc);
+                    var bi = new BITMAPINFO { biSize = 40, biWidth = W, biHeight = -H, biPlanes = 1, biBitCount = 32 };
+                    dib = CreateDIBSection(mdc, ref bi, 0, out bits, IntPtr.Zero, 0);
+                    SelectObject(mdc, dib);
+                    SetStretchBltMode(mdc, 4);
+                    SetBrushOrgEx(mdc, 0, 0, IntPtr.Zero);
+                }
+                int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
+                StretchBlt(mdc, 0, 0, W, H, sdc, 0, 0, sw, sh, 0x00CC0020);
+                ReleaseDC(IntPtr.Zero, sdc);
+                lock (l)
+                    unsafe
+                    {
+                        byte* p = (byte*)bits;
+                        for (int i = 0; i < W * H; i++)
+                            px[i] = new Rgba(p[i * 4 + 2] / 255f, p[i * 4 + 1] / 255f, p[i * 4] / 255f);
+                    }
+            }
+            catch { }
+            Thread.Sleep(33);
+        }
+        if (dib != IntPtr.Zero) DeleteObject(dib);
+        if (mdc != IntPtr.Zero) DeleteDC(mdc);
+    }
+
+    public void Snapshot(ScreenState s)
+    {
+        if (s.Px.Length != px.Length) s.Px = new Rgba[px.Length];
+        s.W = W; s.H = H;
+        float r = 0, g = 0, b = 0;
+        lock (l)
+        {
+            Array.Copy(px, s.Px, px.Length);
+            foreach (var p in px) { r += p.R; g += p.G; b += p.B; }
+        }
+        s.Avg = new Rgba(r / px.Length, g / px.Length, b / px.Length);
+    }
+
+    public void Dispose() => run = false;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAPINFO
+    {
+        public int biSize, biWidth, biHeight;
+        public short biPlanes, biBitCount;
+        public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+        public int colors;
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFO bi, uint usage, out IntPtr bits, IntPtr section, uint offset);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int mode);
+    [DllImport("gdi32.dll")] static extern bool SetBrushOrgEx(IntPtr dc, int x, int y, IntPtr old);
+    [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, uint rop);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+}
+
+// ---------------- Sensors: CPU load (GetSystemTimes) + NVIDIA GPU via NVML ----------------
+
+public sealed class SensorInput : IDisposable
+{
+    float cpu, gpuLoad, gpuTemp;
+    long wantedUntil;
+    volatile bool run = true;
+    Thread thread;
+    IntPtr gpu;
+    bool nvmlOk, nvmlTried;
+
+    public void Want()
+    {
+        wantedUntil = Environment.TickCount64 + 3000;
+        if (thread == null)
+        {
+            thread = new Thread(Loop) { IsBackground = true, Name = "GlowForge sensors" };
+            thread.Start();
+        }
+    }
+
+    void Loop()
+    {
+        long pi = 0, pk = 0, pu = 0;
+        while (run)
+        {
+            if (Environment.TickCount64 > wantedUntil) { Thread.Sleep(500); continue; }
+            if (GetSystemTimes(out long idle, out long kernel, out long user))
+            {
+                long di = idle - pi, dt = kernel - pk + user - pu;
+                if (pk != 0 && dt > 0) cpu = Math.Clamp(1 - (float)di / dt, 0, 1);
+                pi = idle; pk = kernel; pu = user;
+            }
+            if (!nvmlTried)
+            {
+                nvmlTried = true;
+                try { nvmlOk = nvmlInit_v2() == 0 && nvmlDeviceGetHandleByIndex_v2(0, out gpu) == 0; } catch { nvmlOk = false; }
+            }
+            if (nvmlOk)
+            {
+                try
+                {
+                    if (nvmlDeviceGetTemperature(gpu, 0, out uint t) == 0) gpuTemp = t;
+                    if (nvmlDeviceGetUtilizationRates(gpu, out NvUtil u) == 0) gpuLoad = u.gpu / 100f;
+                }
+                catch { nvmlOk = false; }
+            }
+            Thread.Sleep(1000);
+        }
+    }
+
+    public void Snapshot(SensorState s) { s.Cpu = cpu; s.GpuLoad = gpuLoad; s.GpuTemp = gpuTemp; }
+
+    public void Dispose() => run = false;
+
+    [StructLayout(LayoutKind.Sequential)] struct NvUtil { public uint gpu, mem; }
+    [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    [DllImport("nvml.dll")] static extern int nvmlInit_v2();
+    [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint i, out IntPtr dev);
+    [DllImport("nvml.dll")] static extern int nvmlDeviceGetTemperature(IntPtr dev, int sensor, out uint temp);
+    [DllImport("nvml.dll")] static extern int nvmlDeviceGetUtilizationRates(IntPtr dev, out NvUtil u);
+}
+
+// ---------------- Keyboard hook (only installed while a reactive layer is on) ----------------
+
+public static class KeyHook
+{
+    public static readonly ConcurrentQueue<int> Pressed = new();
+    static readonly HashSet<int> down = new();
+    static IntPtr hook;
+    static HookProc proc;
+
+    public static bool Installed => hook != IntPtr.Zero;
+
+    public static void Install()
+    {
+        if (hook != IntPtr.Zero) return;
+        proc = Callback;
+        hook = SetWindowsHookEx(13, proc, GetModuleHandle(null), 0);
+    }
+
+    public static void Uninstall()
+    {
+        if (hook == IntPtr.Zero) return;
+        UnhookWindowsHookEx(hook);
+        hook = IntPtr.Zero;
+        down.Clear();
+        Pressed.Clear();
+    }
+
+    static IntPtr Callback(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0)
+        {
+            int msg = (int)wParam, vk = Marshal.ReadInt32(lParam);
+            if (msg == 0x100 || msg == 0x104)
+            {
+                if (down.Add(vk) && Pressed.Count < 64) Pressed.Enqueue(vk);
+            }
+            else if (msg == 0x101 || msg == 0x105) down.Remove(vk);
+        }
+        return CallNextHookEx(hook, code, wParam, lParam);
+    }
+
+    public static string OpenRgbName(int vk)
+    {
+        var k = (Keys)vk;
+        if (k >= Keys.A && k <= Keys.Z) return k.ToString();
+        if (k >= Keys.D0 && k <= Keys.D9) return ((char)('0' + (k - Keys.D0))).ToString();
+        if (k >= Keys.F1 && k <= Keys.F24) return k.ToString();
+        if (k >= Keys.NumPad0 && k <= Keys.NumPad9) return "Number Pad " + (k - Keys.NumPad0);
+        return k switch
+        {
+            Keys.Escape => "Escape", Keys.Tab => "Tab", Keys.CapsLock => "Caps Lock",
+            Keys.LShiftKey => "Left Shift", Keys.RShiftKey => "Right Shift",
+            Keys.LControlKey => "Left Control", Keys.RControlKey => "Right Control",
+            Keys.LWin => "Left Windows", Keys.RWin => "Right Windows",
+            Keys.LMenu => "Left Alt", Keys.RMenu => "Right Alt", Keys.Apps => "Menu",
+            Keys.Space => "Space", Keys.Return => "Enter", Keys.Back => "Backspace",
+            Keys.Oemtilde => "`", Keys.OemMinus => "-", Keys.Oemplus => "=",
+            Keys.OemOpenBrackets => "[", Keys.Oem6 => "]", Keys.Oem5 => "\\",
+            Keys.Oem1 => ";", Keys.Oem7 => "'", Keys.Oemcomma => ",", Keys.OemPeriod => ".",
+            Keys.OemQuestion => "/", Keys.OemBackslash => "\\",
+            Keys.PrintScreen => "Print Screen", Keys.Scroll => "Scroll Lock", Keys.Pause => "Pause/Break",
+            Keys.Insert => "Insert", Keys.Home => "Home", Keys.PageUp => "Page Up",
+            Keys.Delete => "Delete", Keys.End => "End", Keys.PageDown => "Page Down",
+            Keys.Up => "Up Arrow", Keys.Down => "Down Arrow", Keys.Left => "Left Arrow", Keys.Right => "Right Arrow",
+            Keys.NumLock => "Num Lock", Keys.Divide => "Number Pad /", Keys.Multiply => "Number Pad *",
+            Keys.Subtract => "Number Pad -", Keys.Add => "Number Pad +", Keys.Decimal => "Number Pad .",
+            _ => null,
+        };
+    }
+
+    delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc fn, IntPtr mod, uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+}
+
+// ---------------- Foreground app (for auto profile switching) ----------------
+
+public static class Foreground
+{
+    public static string ExeName()
+    {
+        try
+        {
+            var h = GetForegroundWindow();
+            if (h == IntPtr.Zero) return null;
+            GetWindowThreadProcessId(h, out uint pid);
+            using var p = Process.GetProcessById((int)pid);
+            return p.ProcessName;
+        }
+        catch { return null; }
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+}
