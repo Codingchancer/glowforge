@@ -590,9 +590,13 @@ sealed class ScreenFx : Effect
     readonly FloatParam sat, smooth, gain;
     readonly BoolParam match;
     Rgba[] prev;
+    readonly float[] binW = new float[Bins], binR = new float[Bins], binG = new float[Bins], binB = new float[Bins];
+    const int Bins = 24;
     public ScreenFx()
     {
-        mode = Ch("mode", "Mode", 0, "Mirror screen", "Average color");
+        // "show" replaces "mode" (Mirror screen / Average color): saved profiles start on Main color, the mode most
+        // people expect from fans and strips (one fan shows one color, not a slice of the screen)
+        mode = Ch("show", "Show", 0, "Main color", "Mirror screen", "Average color");
         // new keys (were "sat" 1.3 / "gain" 1.2): profiles saved with the old boosted defaults start from true colors
         sat = F("saturation", "Saturation", 0, 2, 1);
         gain = F("brightness", "Brightness", 0.5f, 3, 1);
@@ -600,27 +604,69 @@ sealed class ScreenFx : Effect
         smooth = F("smooth", "Smoothing", 0, 0.95f, 0.5f);
     }
 
-    // A monitor dims mid-tones on purpose (sRGB gamma); an LED's brightness follows the value sent. Converting to
-    // linear light makes an LED glow as bright as that spot on the screen looks: grey 60 is dim there, so it's
-    // dim on the LEDs too, and mixed colors (skin, teal) keep their hue instead of washing out towards white.
     static float Linear(float v) => v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
+
+    // LEDs mix light, a monitor dims mid-tones (sRGB gamma): screen values sent as they are make mixed colors
+    // (skin, teal, pastel) look washed out towards white. Take the hue and saturation from linear light, where
+    // the LED mix matches the screen, but keep the brightness as the screen shows it, so dim scenes stay visible.
+    static Rgba Match(Rgba col)
+    {
+        float v = MathF.Max(col.R, MathF.Max(col.G, col.B));
+        if (v <= 0) return Rgba.Black;
+        float r = Linear(col.R), g = Linear(col.G), b = Linear(col.B), m = MathF.Max(r, MathF.Max(g, b));
+        return new Rgba(r / m * v, g / m * v, b / m * v);
+    }
+
+    // The screen's dominant color: the hue with the most vivid area wins (a plain average of a game scene is
+    // grey-brown), averaged within that hue; the brightness follows the whole screen, so a dark scene is dim.
+    Rgba MainColor(ScreenState s)
+    {
+        Array.Clear(binW); Array.Clear(binR); Array.Clear(binG); Array.Clear(binB);
+        float total = 0, vsum = 0;
+        foreach (var p in s.Px)
+        {
+            p.ToHsv(out float h, out float sa, out float v);
+            vsum += v;
+            float w = sa * sa * v;
+            total += w;
+            int bi = Math.Min(Bins - 1, (int)(h * Bins));
+            binW[bi] += w; binR[bi] += p.R * w; binG[bi] += p.G * w; binB[bi] += p.B * w;
+        }
+        if (s.Px.Length == 0) return Rgba.Black;
+        float avgV = vsum / s.Px.Length;
+        // hardly any color on screen (text, grey menus): the average is the honest answer
+        if (total < 0.02f * s.Px.Length) return s.Avg;
+        int best = 0; float bestW = -1;
+        for (int i = 0; i < Bins; i++)
+        {
+            float w = binW[i] + 0.5f * (binW[(i + 1) % Bins] + binW[(i + Bins - 1) % Bins]);   // neighbors count a bit
+            if (w > bestW) { bestW = w; best = i; }
+        }
+        float W = 0, R = 0, G = 0, B = 0;
+        for (int d = -1; d <= 1; d++) { int i = (best + d + Bins) % Bins; W += binW[i]; R += binR[i]; G += binG[i]; B += binB[i]; }
+        var col = new Rgba(R / W, G / W, B / W);
+        col.ToHsv(out float hh, out float ss, out float vv);
+        // as bright as the screen looks overall, but never darker than the color itself would be in a dim scene
+        return Rgba.Hsv(hh, ss, Math.Clamp(MathF.Max(avgV * 1.6f, vv * avgV * 2), 0, vv));
+    }
+
     public override void Render(Canvas c, Ctx k)
     {
         var s = k.Screen;
         if (prev == null || prev.Length != c.Px.Length) prev = new Rgba[c.Px.Length];
         float keep = smooth.Value;
+        Rgba one = s.Px.Length == 0 ? Rgba.Black : mode.Index == 0 ? MainColor(s) : s.Avg;
         for (int y = 0; y < c.H; y++)
             for (int x = 0; x < c.W; x++)
             {
-                Rgba col = s.Px.Length == 0 ? Rgba.Black
-                    : mode.Index == 1 ? s.Avg
+                Rgba col = s.Px.Length == 0 || mode.Index != 1 ? one
                     : Canvas.SampleArray(s.Px, s.W, s.H, (x + 0.5f) / c.W * s.W, (y + 0.5f) / c.H * s.H);
                 if (sat.Value != 1)
                 {
                     col.ToHsv(out float h, out float sa, out float v);
                     col = Rgba.Hsv(h, MathF.Min(1, sa * sat.Value), v);
                 }
-                if (match.Value) col = new Rgba(Linear(col.R), Linear(col.G), Linear(col.B));
+                if (match.Value) col = Match(col);
                 float g = gain.Value;
                 if (g != 1) col = new Rgba(MathF.Min(1, col.R * g), MathF.Min(1, col.G * g), MathF.Min(1, col.B * g));
                 int i = y * c.W + x;
