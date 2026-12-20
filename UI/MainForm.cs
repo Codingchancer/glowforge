@@ -127,6 +127,9 @@ sealed class MainForm : Form, IApiHost
         player.TabIndex = 2;
         Theme.Apply(this);
         ShowPage(Page.Lighting);
+        PerfProbe.Attach(this);
+        ResizeBegin += (_, _) => LiveResize.Begin();
+        ResizeEnd += (_, _) => LiveResize.End();
 
         tray = new NotifyIcon { Icon = Icon, Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
         tray.DoubleClick += (_, _) => ShowWindow();
@@ -148,7 +151,8 @@ sealed class MainForm : Form, IApiHost
             bool seen = Visible && WindowState != FormWindowState.Minimized;
             if (seen && !eng.PreviewVisible) { eng.PreviewVisible = true; eng.Touch(); }
             eng.PreviewVisible = seen;
-            if (!seen) return;
+            // while the window edge is dragged, the UI thread is busy re-laying out: the live preview waits (the lights don't)
+            if (!seen || LiveResize.Active) return;
             // repaint only when the colours changed since the last time
             var now = (eng.FrameVersion, lightingPage.Visible, eng.Paused);
             if (now == painted) return;

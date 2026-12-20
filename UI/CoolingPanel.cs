@@ -48,24 +48,18 @@ sealed class CoolingPanel : Panel
         {
             // Stretching re-lays out every control in every card, far too slow to do at each step of a window drag:
             // while the user drags, the cards keep their width and only re-flow; they stretch once on release.
-            if (!resizing) Stretch();
-            int h = cards.GetPreferredSize(new Size(cards.Width, 0)).Height;
+            if (!LiveResize.Active) Stretch();
+            int h = FlowHeight();
             if (cards.Height != h) cards.Height = h;
         };
-        HandleCreated += (_, _) =>
+        LiveResize.Ended += () =>
         {
-            if (FindForm() is not { } f) return;
-            f.ResizeBegin += (_, _) => resizing = true;
-            f.ResizeEnd += (_, _) =>
-            {
-                resizing = false;
-                if (!Visible) return;
-                // one stretch with drawing off, then one repaint, so the cards don't flicker through in-between sizes
-                SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
-                try { cards.SuspendLayout(); Stretch(); cards.ResumeLayout(true); }
-                finally { SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero); }
-                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);
-            };
+            if (!Visible || !IsHandleCreated) return;
+            // one stretch with drawing off, then one repaint, so the cards don't flicker through in-between sizes
+            SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+            try { cards.SuspendLayout(); Stretch(); cards.ResumeLayout(true); }
+            finally { SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero); }
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);
         };
         Controls.Add(new ScrollPanel(cards) { Dock = DockStyle.Fill });
         Controls.Add(BuildCurves());
@@ -85,7 +79,22 @@ sealed class CoolingPanel : Panel
         };
     }
 
-    bool resizing;
+    // The flow panel's height from the cards' current sizes, wrapped the way FlowLayoutPanel wraps them.
+    // (GetPreferredSize asked every control in every card for its size again, at each layout: the resize lag.)
+    int FlowHeight()
+    {
+        var pad = cards.Padding;
+        int right = cards.ClientSize.Width - pad.Right, x = pad.Left, y = pad.Top, row = 0;
+        foreach (Control c in cards.Controls)
+        {
+            if (!c.Visible) continue;
+            int w = c.Width + c.Margin.Horizontal;
+            if (x > pad.Left && x + w > right) { y += row; x = pad.Left; row = 0; }
+            x += w;
+            row = Math.Max(row, c.Height + c.Margin.Vertical);
+        }
+        return Math.Max(1, y + row + pad.Bottom);
+    }
 
     // as many 330 px columns as fit, then stretch them so no empty strip is left before the curves
     void Stretch()

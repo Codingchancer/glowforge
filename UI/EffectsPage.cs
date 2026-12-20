@@ -64,7 +64,9 @@ sealed class EffectsPage : Panel
         }
         grid.Controls.Add(empty);
         scroll = new ScrollPanel(grid) { Dock = DockStyle.Fill };
-        scroll.Resize += (_, _) => LayoutGrid();
+        // moving 20 card windows at every pixel of a window drag made it stutter: re-arrange once the drag ends
+        scroll.Resize += (_, _) => { if (!LiveResize.Active) LayoutGrid(); };
+        LiveResize.Ended += () => { if (Visible) LayoutGrid(); };
         scroll.Scrolled += () => tickNow = true;
 
         undo.Undo += () => { undo.Hide(); Undo?.Invoke(); };

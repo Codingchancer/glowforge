@@ -285,6 +285,16 @@ sealed class Field : Control
     }
 }
 
+// True while the user drags the window's edge (MainForm sets it). Pages with costly layouts keep their
+// arrangement during the drag and redo it once, on Ended, instead of at every pixel.
+static class LiveResize
+{
+    public static bool Active { get; private set; }
+    public static event Action Ended;
+    public static void Begin() => Active = true;
+    public static void End() { Active = false; Ended?.Invoke(); }
+}
+
 // A number in the same rounded box as Field, with up/down chevrons on the right. Drop-in for the
 // NumericUpDown members the app uses: Minimum, Maximum, Value, DecimalPlaces, Increment, ValueChanged.
 // Typing is applied on Enter or when the box loses focus; arrow keys, the chevrons and (while focused) the wheel step it.
