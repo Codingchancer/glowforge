@@ -40,6 +40,8 @@ public abstract class Effect
     public virtual bool UsesSensors => false;
     // true while the next frame would look the same as this one (unless a setting, key or sensor changes)
     public virtual bool Still => false;
+    // draws only parts of the canvas (key presses, beats, a moving bar): meant to go on top of another effect
+    public virtual bool Overlay => Category == "Reactive";
     public readonly List<Param> Params = new();
 
     protected FloatParam F(string key, string label, float min, float max, float val)
@@ -420,6 +422,7 @@ sealed class SweepFx : Effect
 {
     public override string Id => "sweep";
     public override string Name => "Sweep";
+    public override bool Overlay => true;
     readonly ColorParam col;
     readonly FloatParam speed, width;
     readonly ChoiceParam dir;
@@ -457,6 +460,7 @@ sealed class SpectrumFx : Effect
 {
     public override string Id => "spectrum";
     public override string Name => "Audio Spectrum";
+    public override bool Overlay => true;
     public override string Category => "Audio";
     public override bool UsesAudio => true;
     readonly ColorParam low, high;
@@ -499,6 +503,7 @@ sealed class PulseFx : Effect
 {
     public override string Id => "pulse";
     public override string Name => "Audio Pulse";
+    public override bool Overlay => true;
     public override string Category => "Audio";
     public override bool UsesAudio => true;
     readonly ColorParam col;

@@ -249,7 +249,7 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 - **Phase 0, measure and harden** (the watchdog, change-only sending and frame pacing are done):
   - An A/B benchmark against SignalRGB on this PC: idle CPU, RAM over 24–72 h, 1% lows in games, HID packets per second.
 - **Phase 1, UI shell:**
-  - An Effects grid with live mini-previews.
+  - An Effects grid with live mini-previews. **Done 20 Dec 2026** (`UI/EffectsPage.cs`, sidebar "Effects"): 19 cards drawn as a 20×12 LED-dot mosaic, each with its own Effect instance and fake audio/key/screen/sensor input. Click plays the effect alone in the active profile (Undo bar for 10 s); overlays (`Effect.Overlay`: Reactive, Sweep, Audio Spectrum, Audio Pulse) are marked "On top" and are added as a layer instead. Category chips, search, favourites (`AppConfig.Favourites`; star on hover, F key, right-click menu). The 66 ms preview timer runs only while the page is visible and the window isn't minimized, steps only the cards in view, and stops animating with Windows animations turned off. CPU: Lighting page 0.82–0.84% before and after; Effects page 1.30% (15 previews in view).
   - A Devices page.
   - A layout editor that shows real LED dots, with box-select for zones and identify/pulse.
   - Per-device colour in 2 clicks.

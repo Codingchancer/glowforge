@@ -25,7 +25,8 @@ sealed class MainForm : Form
     IconButton playBtn;
     LedStrip ledStrip;
     Control lightingPage;
-    enum Page { Lighting, Cooling }
+    enum Page { Lighting, Effects, Cooling }
+    EffectsPage effectsPage;
     Page page;
     readonly Dictionary<Page, (Control view, NavButton nav)> pages = new();
     readonly RowList deviceList = new(44, "Devices") { Empty = "No devices yet." };
@@ -79,8 +80,14 @@ sealed class MainForm : Form
 
         cooling = new CoolingPanel(fans, cfg) { Dock = DockStyle.Fill, Visible = false };
         lightingPage = BuildLightingPage();
+        effectsPage = new EffectsPage(cfg, () => eng.Active) { Dock = DockStyle.Fill, Visible = false };
+        effectsPage.Use += UseEffect;
+        effectsPage.AddLayer += id => { AddLayer(id); effectsPage.ShowUndo($"{Effects.Catalog.First(f => f.Id == id).Name} added on top in \u201C{eng.Active.Name}\u201D."); };
+        effectsPage.Undo += UndoEffect;
+        effectsPage.FavouritesChanged += MarkDirty;
         // docking: the last added is laid out first, so the player bar spans the full width
         Controls.Add(cooling);
+        Controls.Add(effectsPage);
         Controls.Add(lightingPage);
         var sidebar = BuildSidebar();
         var player = BuildPlayer();
@@ -88,7 +95,7 @@ sealed class MainForm : Form
         Controls.Add(player);
         // Tab goes the way the eye reads: sidebar, the page, then the player bar
         sidebar.TabIndex = 0;
-        lightingPage.TabIndex = cooling.TabIndex = 1;
+        lightingPage.TabIndex = effectsPage.TabIndex = cooling.TabIndex = 1;
         player.TabIndex = 2;
         Theme.Apply(this);
         ShowPage(Page.Lighting);
@@ -344,7 +351,7 @@ sealed class MainForm : Form
         var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
         var menu = BuildSettingsMenu();
         settings.Click += (_, _) => menu.Show(settings, new Point(settings.Width, 0));
-        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling) };
+        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling) };
         // docked to the top: the last added is laid out first, so add bottom-up
         foreach (var (pg, glyph, name, view) in order.Reverse())
         {
@@ -528,6 +535,7 @@ sealed class MainForm : Form
         }
         RefreshProfiles();
         RefreshLayers();
+        if (effectsPage.Visible) effectsPage.Refresh();
         tray.Text = "GlowForge – " + Trim(p.Name, 50);
     }
 
@@ -655,6 +663,39 @@ sealed class MainForm : Form
         lock (eng.Sync) eng.Active.Layers.Add(l);
         RefreshLayers(0);
         MarkDirty();
+    }
+
+    // Effects page: play one effect alone in this profile. The layers it replaced can be brought back with Undo.
+    List<Layer> undoLayers;
+    Profile undoProfile;
+
+    void UseEffect(string id)
+    {
+        lock (eng.Sync)
+        {
+            undoProfile = eng.Active;
+            undoLayers = eng.Active.Layers.ToList();
+            eng.Active.Layers = new List<Layer> { Layer.Make(id) };
+        }
+        RefreshLayers(0);
+        MarkDirty();
+        effectsPage.Refresh();
+        effectsPage.ShowUndo($"{Effects.Catalog.First(f => f.Id == id).Name} now plays in \u201C{eng.Active.Name}\u201D.");
+    }
+
+    void UndoEffect()
+    {
+        if (undoProfile == null || !cfg.Profiles.Contains(undoProfile)) return;
+        lock (eng.Sync)
+        {
+            if (undoLayers != null) undoProfile.Layers = undoLayers;
+            else if (undoProfile.Layers.Count > 0) undoProfile.Layers.RemoveAt(undoProfile.Layers.Count - 1);
+        }
+        undoLayers = null;
+        undoProfile = null;
+        RefreshLayers(0);
+        MarkDirty();
+        effectsPage.Refresh();
     }
 
     void RemoveLayer()
