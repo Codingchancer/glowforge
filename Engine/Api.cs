@@ -13,12 +13,15 @@ public interface IApiHost
     void SetBrightness(float percent);
     void SetPaused(bool paused);
     void NextProfile();
+    JsonObject Fans();
+    string SetFan(string fan, string mode, float? percent, string curve);   // null = done, else an error
 }
 
 // A small local HTTP API for scripts, Stream Deck buttons and the MCP bridge. Off by default; listens on
 // localhost only and wants the token from glowforge.json in an "Authorization: Bearer" header, so web pages
 // open in a browser can't use it (they can't send that header to another origin without a CORS preflight,
-// which is never answered). Fans can be read but not changed through it.
+// which is never answered). Fans can be changed too (needs admin); a fixed speed still keeps the fan's minimum
+// and goes to full speed when the CPU or GPU gets hot (FanService.FixedHotTemp).
 public sealed class LocalApi : IDisposable
 {
     public const int DefaultPort = 47330;
@@ -106,12 +109,19 @@ public sealed class LocalApi : IDisposable
                 if (a.Count == 0) foreach (var t in fans.Temps) a.Add(new JsonObject { ["key"] = t.Key, ["name"] = t.Name, ["type"] = "Temperature", ["value"] = Math.Round(t.Value, 1) });
                 return (200, new JsonObject { ["sensors"] = a });
             }
-            case ("GET", "/api/v1/fans"):
+            case ("GET", "/api/v1/fans"): return (200, host.Fans());
+            case ("POST", "/api/v1/fan"):
             {
-                var a = new JsonArray();
-                foreach (var h in fans.Headers)
-                    a.Add(new JsonObject { ["id"] = h.Id, ["name"] = h.Name, ["rpm"] = h.Rpm, ["percent"] = h.Percent, ["glowforgeControls"] = h.Software, ["note"] = h.Note });
-                return (200, new JsonObject { ["fans"] = a });
+                var fan = arg["fan"] is JsonValue fv && fv.TryGetValue(out string fs) ? fs : null;
+                var mode = arg["mode"] is JsonValue mv && mv.TryGetValue(out string ms) ? ms : null;
+                float? pct = arg["percent"] is JsonValue pv && pv.TryGetValue(out double pd) ? (float)pd : null;
+                var curve = arg["curve"] is JsonValue cv && cv.TryGetValue(out string cs) ? cs : null;
+                if (string.IsNullOrWhiteSpace(fan) || string.IsNullOrWhiteSpace(mode))
+                    return (400, Err("Give the fan and a mode: {\"fan\": \"CPU Fan\", \"mode\": \"fixed\", \"percent\": 60}. Modes: fixed, curve, shared (with \"curve\"), bios."));
+                var e = host.SetFan(fan, mode, pct, curve);
+                if (e != null) return (400, Err(e));
+                Thread.Sleep(2500);   // the fan service applies it on its next tick: answer with the new speed
+                return (200, host.Fans());
             }
             case ("POST", "/api/v1/profile"):
             {
@@ -134,7 +144,7 @@ public sealed class LocalApi : IDisposable
                 return (200, host.State());
             }
         }
-        return (404, Err($"No {m} {path}. Try GET /api/v1/state, /api/v1/sensors, /api/v1/fans; POST /api/v1/profile, /api/v1/profile/next, /api/v1/brightness, /api/v1/pause."));
+        return (404, Err($"No {m} {path}. Try GET /api/v1/state, /api/v1/sensors, /api/v1/fans; POST /api/v1/fan, /api/v1/profile, /api/v1/profile/next, /api/v1/brightness, /api/v1/pause."));
     }
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

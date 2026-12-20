@@ -1329,6 +1329,71 @@ sealed class MainForm : Form, IApiHost
     void IApiHost.SetPaused(bool paused) => OnUi(() => pauseBox.Checked = paused);
     void IApiHost.NextProfile() => OnUi(NextProfile);
 
+    JsonObject IApiHost.Fans() => OnUi(() =>
+    {
+        var list = new JsonArray();
+        var curves = new JsonArray();
+        lock (cfg)
+        {
+            foreach (var h in fans.Headers)
+            {
+                cfg.Fans.TryGetValue(h.Id, out var s);
+                s ??= new FanSetting();
+                var o = new JsonObject
+                {
+                    ["id"] = h.Id,
+                    ["name"] = s.Label.Length > 0 ? s.Label : h.Name,
+                    ["header"] = h.Name,
+                    ["rpm"] = h.Rpm is float r ? Math.Round(r) : null,
+                    ["percent"] = h.Software && h.LastPct >= 0 ? Math.Round(h.LastPct) : h.Percent is float p ? Math.Round(p) : null,
+                    ["mode"] = s.Mode,
+                    ["now"] = h.Note,
+                };
+                if (s.Mode == "Fixed") o["fixedPercent"] = s.Fixed;
+                if (s.Mode == "Shared") o["curve"] = cfg.Curves.FirstOrDefault(c => c.Id == s.CurveId)?.Name;
+                if (s.Cal?.NoFan == true) o["noFanConnected"] = true;
+                list.Add(o);
+            }
+            foreach (var c in cfg.Curves) curves.Add(c.Name);
+        }
+        return new JsonObject { ["fans"] = list, ["sharedCurves"] = curves, ["canChange"] = FanService.IsAdmin, ["status"] = fans.Status };
+    });
+
+    string IApiHost.SetFan(string fan, string mode, float? percent, string curve) => OnUi(() =>
+    {
+        if (!FanService.IsAdmin) return "Changing fans needs GlowForge running as administrator.";
+        string err = null;
+        lock (cfg)
+        {
+            var h = fans.Headers.FirstOrDefault(x => x.Id.Equals(fan, StringComparison.OrdinalIgnoreCase))
+                 ?? fans.Headers.FirstOrDefault(x => (cfg.Fans.TryGetValue(x.Id, out var l) && l.Label.Equals(fan, StringComparison.OrdinalIgnoreCase)) || x.Name.Equals(fan, StringComparison.OrdinalIgnoreCase));
+            if (h == null) return $"There's no fan called \u201C{fan}\u201D. list_fans gives their names.";
+            if (!cfg.Fans.TryGetValue(h.Id, out var s)) cfg.Fans[h.Id] = s = new FanSetting();
+            switch (mode.Trim().ToLowerInvariant())
+            {
+                case "fixed":
+                    if (percent is not float p) { err = "Give the speed for fixed: \"percent\": 0 to 100."; break; }
+                    s.Mode = "Fixed";
+                    s.Fixed = Math.Clamp(p, 0, 100);
+                    break;
+                case "curve": s.Mode = "Curve"; break;
+                case "shared":
+                    var c = cfg.Curves.FirstOrDefault(x => x.Name.Equals(curve ?? "", StringComparison.OrdinalIgnoreCase));
+                    if (c == null) { err = cfg.Curves.Count == 0 ? "There are no shared curves yet." : $"There's no shared curve called \u201C{curve}\u201D. Shared curves: {string.Join(", ", cfg.Curves.Select(x => x.Name))}."; break; }
+                    s.Mode = "Shared";
+                    s.CurveId = c.Id;
+                    break;
+                case "bios": s.Mode = "BIOS"; break;
+                default: err = "The mode is fixed, curve, shared or bios."; break;
+            }
+        }
+        if (err != null) return err;
+        fans.Nudge();
+        cooling.ReloadCards();
+        MarkDirty();   // saved to glowforge.json like a change on the Cooling page
+        return null;
+    });
+
     void Shutdown()
     {
         if (shutDown) return;

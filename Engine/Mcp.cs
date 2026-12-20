@@ -7,19 +7,29 @@ namespace GlowForge.Engine;
 
 // "GlowForge.exe --mcp": a Model Context Protocol server over stdio (one JSON-RPC message per line) that lets an
 // AI assistant read sensors and switch lighting. It only talks to the running app's local API, with the token
-// from glowforge.json, so it can do nothing the API can't (no fan changes).
+// from glowforge.json, so it can do nothing the API can't.
 public static class McpBridge
 {
     static readonly (string Name, string Description, JsonObject Schema, string Method, string Path)[] Tools =
     {
         ("get_lighting_state", "The current lighting profile, all profile names, brightness, pause state and RGB devices.", Obj(), "GET", "/api/v1/state"),
         ("list_sensors", "All hardware sensor readings: temperatures, loads, clocks, fan speeds, power.", Obj(), "GET", "/api/v1/sensors"),
-        ("list_fans", "Fan headers with their RPM, duty % and whether GlowForge controls them (read only).", Obj(), "GET", "/api/v1/fans"),
+        ("list_fans", "Fans with their RPM, speed %, mode (BIOS, Fixed, Curve, Shared), what drives them now, and the shared curves there are.", Obj(), "GET", "/api/v1/fans"),
+        ("set_fan", "Change how one fan is driven. fixed = a steady speed (percent); curve = the fan's own temperature curve; shared = a shared curve by name; bios = hand it back to the BIOS. Needs GlowForge running as administrator. A fixed speed never goes below the fan's safe minimum, and goes to 100% while the CPU or GPU is at 85 °C or more.",
+            Req(new[] { "fan", "mode" }, ("fan", "string", "The fan's name or id, as list_fans gives it"), ("mode", "string", "fixed, curve, shared or bios"),
+                ("percent", "number", "For fixed: speed from 0 to 100"), ("curve", "string", "For shared: the shared curve's name")), "POST", "/api/v1/fan"),
         ("set_profile", "Switch the lighting to a profile by name.", Obj(("name", "string", "The profile's name, as get_lighting_state lists it")), "POST", "/api/v1/profile"),
         ("next_profile", "Switch to the next lighting profile.", Obj(), "POST", "/api/v1/profile/next"),
         ("set_brightness", "Set the lighting brightness.", Obj(("value", "number", "Brightness from 0 to 100")), "POST", "/api/v1/brightness"),
         ("pause_lighting", "Pause (lights off) or resume the lighting.", Obj(("paused", "boolean", "true to pause, false to resume")), "POST", "/api/v1/pause"),
     };
+
+    static JsonObject Req(string[] required, params (string Name, string Type, string Desc)[] props)
+    {
+        var o = Obj(props);
+        o["required"] = new JsonArray(required.Select(x => (JsonNode)x).ToArray());
+        return o;
+    }
 
     static JsonObject Obj(params (string Name, string Type, string Desc)[] props)
     {
@@ -64,7 +74,7 @@ public static class McpBridge
                     ["protocolVersion"] = args?["protocolVersion"]?.GetValue<string>() ?? "2025-06-18",
                     ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
                     ["serverInfo"] = new JsonObject { ["name"] = "glowforge", ["version"] = "1.0" },
-                    ["instructions"] = "Controls GlowForge, the PC's RGB lighting and fan app. Lighting can be changed; fans and sensors are read only.",
+                    ["instructions"] = "Controls GlowForge, the PC's RGB lighting and fan app. Lighting and fans can be changed; sensors are read only. Check list_fans before and after changing a fan.",
                 };
             case "ping": return new JsonObject();
             case "tools/list":

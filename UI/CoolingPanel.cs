@@ -291,6 +291,9 @@ sealed class CoolingPanel : DockPanel
         if (curveList.Count > 0 && !curveList.Focused) RefreshCurves();
     }
 
+    // a setting changed elsewhere (the local API): show it on the cards
+    public void ReloadCards() { foreach (var card in built) card.Reload(); }
+
     FanSetting SettingFor(string id)
     {
         lock (cfg)

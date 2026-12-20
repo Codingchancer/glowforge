@@ -30,7 +30,7 @@ public sealed class FanHeader
     internal long SpinUntil;
     internal float LastPct = -1, RiseTemp;
     internal long NoTempSince, LastSetAt, KickSince;
-    internal bool Kicking;
+    internal bool Kicking, HotHold;
 }
 
 // One reading for the Monitoring page.
@@ -97,7 +97,8 @@ public sealed class FanService : IDisposable
 {
     public const string CpuKey = "cpu", GpuKey = "gpu", MaxKey = "max";
     public const float HardMin = 20;        // floor for any software speed (stall protection until calibration exists)
-    const float Hysteresis = 3;             // °C the temperature must fall before a curve lowers the speed
+    public const float FixedHotTemp = 85;   // °C on the CPU or GPU: a Fixed fan goes to 100% (see Apply)
+    const float Hysteresis = 3;            // °C the temperature must fall before a curve lowers the speed
     const int ApplyMs = 2000;
 
     public static FanService Current { get; private set; }
@@ -347,6 +348,15 @@ public sealed class FanService : IDisposable
             case "Fixed":
                 target = Math.Clamp(s.Fixed, floor, 100);
                 f.Note = "Fixed speed";
+                // a fixed speed knows nothing about heat (and a script or an AI may have set it): when the CPU or GPU
+                // gets this hot it runs at full speed, until they are 5 °C cooler again
+                if (TempFor(MaxKey, temps) is float hot && (hot >= FixedHotTemp || (f.HotHold && hot > FixedHotTemp - 5)))
+                {
+                    f.HotHold = true;
+                    target = 100;
+                    f.Note = $"Fixed, but {hot:0} °C: 100%";
+                }
+                else f.HotHold = false;
                 break;
             case "Curve":
             {
