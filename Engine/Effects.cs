@@ -615,7 +615,9 @@ sealed class ScreenFx : Effect
     {
         float v = MathF.Max(col.R, MathF.Max(col.G, col.B));
         if (v <= 0) return Rgba.Black;
-        float r = Linear(col.R), g = Linear(col.G), b = Linear(col.B), m = MathF.Max(r, MathF.Max(g, b));
+        // green and blue LEDs look brighter than red at the same value (fans, the K70): tone them down a little, so
+        // a deep red on screen doesn't come out pink, and white isn't bluish (LED strip white balance ~255,190,215)
+        float r = Linear(col.R), g = Linear(col.G) * 0.75f, b = Linear(col.B) * 0.85f, m = MathF.Max(r, MathF.Max(g, b));
         return new Rgba(r / m * v, g / m * v, b / m * v);
     }
 
