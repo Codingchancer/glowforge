@@ -190,18 +190,18 @@ Redesigned and reviewed.
 
 ---
 
-## 6. Code map (~5,600 lines)
+## 6. Code map (~7,400 lines)
 
 ```
-Program.cs              flags (--probe, --exit, --elevated-restart, --minimized), single-instance mutex, crash hooks -> FanService.EmergencyStop
+Program.cs              flags (--probe, --exit, --elevated-restart, --minimized), single-instance mutex, crash hooks -> FanService.EmergencyStop + crash.log
 Engine/
   Canvas.cs             160x100 RGBA canvas, bilinear sampling
   Effects.cs            19 effects (Solid, Rainbow, Plasma, Fire, Spectrum, Screen, Ripple, KeyGlow, System...)
   Params.cs             effect settings (float/colour/bool/choice)
-  Devices.cs            RgbDevice + layout (position, rotation, shape), LED positions
-  Profiles.cs           Layer, Profile (auto-switch per app), AppConfig (glowforge.json; Fans = dictionary of FanSetting)
+  Devices.cs            RgbDevice + layout (position, rotation, shape, Label, fixed Color), LED positions, DisplayName/Summary
+  Profiles.cs           Layer, Profile (auto-switch per app), LedZone, AppConfig (glowforge.json; Fans, Favourites, Zones)
   Inputs.cs             audio (WASAPI loopback + FFT), screen capture (GDI StretchBlt), NVML sensors, keyboard hook
-  LightEngine.cs        render loop with idle mode, layers + blend modes, a sender thread per driver, Sleep/Wake, DeviceFailed rescan
+  LightEngine.cs        render loop with idle mode, layers + blend modes, device colours, zones, Identify, a sender thread per driver, Sleep/Wake, DeviceFailed rescan
   FrameClock.cs         frame pacing (high-resolution waitable timer) and idle wait
   SelfUsage.cs          GlowForge's own CPU and memory, shown in the status tooltip
   FanGuard.cs           second process that restores the BIOS fan registers after a hard kill
@@ -216,10 +216,14 @@ Drivers/
   Probe.cs              --probe / --gpu / --gpu-scan
 OpenRgb/OrgbClient.cs   optional OpenRGB SDK client (off by default)
 UI/
-  MainForm.cs           shell: sidebar, lighting page, player bar, settings and tray menus, hotkeys, power events, --exit message
-  Controls.cs           RoundPanel, NavButton, IconButton, PillButton, Slider, LedStrip, ThemedCheckedList, ClickableAccessible
-  Theme.cs              palette, fonts, Round(), DarkTitle (DWM attributes 20/33/34/35/36)
-  CanvasView.cs         layout canvas
+  MainForm.cs           shell: sidebar (Lighting, Effects, Devices, Cooling), lighting page, zones list, player bar, menus, hotkeys, power events
+  Widgets.cs            Pressable base, FlatBtn, Check, Picker, Field, Stack, ScrollPanel, RowList, Dialog (all themed, keyboard and screen-reader ready)
+  Controls.cs           RoundPanel, NavButton, IconButton, PillButton, Slider, LedStrip
+  Theme.cs              palette, fonts, Round(), dark tooltips and menus, DarkTitle (DWM attributes 20/33/34/35/36)
+  CanvasView.cs         layout canvas: move/resize devices, box-pick LEDs, keys (arrows/WASD, Q/E, I, Esc, Ctrl+Z), labels
+  LayoutEditor.cs       SelectionBar under the canvas (colour, save as zone, identify, clear)
+  EffectsPage.cs        Effects grid with live LED-dot previews, chips, search, favourites
+  DevicesPage.cs        device rows: live LEDs, on/off, colour in 2 clicks, name, brightness, Identify, ARGB LED count
   ParamPanel.cs         effect settings
   CoolingPanel.cs       fan cards and curve graph
   Startup.cs            "Start with Windows" scheduled task
@@ -237,7 +241,9 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 2. **Still to do from Phase 0:** the A/B benchmark against SignalRGB, the 24–72 h memory run and in-game 1% lows.
 3. **There is no fan calibration** (each fan's real start and stall speed).
 4. **UI review leftovers: fixed in Phase 1 (20 Dec 2026).** Themed scroller (`ScrollPanel`) in Effect settings, short device names (`RgbDevice.DisplayName`) with the full name in a tooltip, themed `Picker`/`FlatBtn`/`Field`/`Check`/`RowList` instead of native controls, Delete in rose and set apart, a composited page switch (no flash), canvas labels that never overlap. Checked by hand: Tab order (sidebar, profile bar, devices, canvas, layers, player bar), the Settings and tray menus, and all four hotkeys.
-5. **Not built yet:** an Effects card-grid page, a Devices page, an LED-level layout editor, a Monitoring page, automation rules, game integrations, a REST API and an installer.
+5. **Not built yet:** a Monitoring page, automation rules, game integrations, a REST API and an installer.
+6. **Phase 1 follow-ups:** snapping and Ctrl+Y redo on the canvas; zones are global (not per profile); a box pick can't remove single LEDs (Ctrl-drag only adds); Identify while lighting is paused only shows a status note; the canvas has no zoom for very dense keyboards.
+7. **Testing tip:** a click sent through accessibility (computer-use `app_click`) that throws never reaches `Application.ThreadException`, so it shows no crash dialog. If a page looks half-drawn after such a click, look for an exception in that page's `VisibleChanged`/`OnLayout`.
 6. **Engine upgrades from the research:**
    - Screen capture uses GDI `StretchBlt`. Move it to Windows.Graphics.Capture with GPU downscaling.
    - Key effects use `WH_KEYBOARD_LL`. Consider Raw Input.
@@ -251,7 +257,8 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 - **Phase 1, UI shell:**
   - An Effects grid with live mini-previews. **Done 20 Dec 2026** (`UI/EffectsPage.cs`, sidebar "Effects"): 19 cards drawn as a 20×12 LED-dot mosaic, each with its own Effect instance and fake audio/key/screen/sensor input. Click plays the effect alone in the active profile (Undo bar for 10 s); overlays (`Effect.Overlay`: Reactive, Sweep, Audio Spectrum, Audio Pulse) are marked "On top" and are added as a layer instead. Category chips, search, favourites (`AppConfig.Favourites`; star on hover, F key, right-click menu). The 66 ms preview timer runs only while the page is visible and the window isn't minimized, steps only the cards in view, and stops animating with Windows animations turned off. CPU: Lighting page 0.82–0.84% before and after; Effects page 1.30% (15 previews in view).
   - A Devices page. **Done 20 Dec 2026** (`UI/DevicesPage.cs`, sidebar "Devices"): a row per device with an on/off switch, its live LEDs (repainted only when `FrameVersion` changes, only rows in view, only while the page shows), and a colour of its own in 2 clicks (Effect, 9 LED colours, Other via the colour dialog; saved as `DeviceLayout.Color`, applied in `LightEngine.Render`). The chevron opens name (`Layout.Label`, saved as you type), brightness, Identify (`LightEngine.Identify`: white breathing for 3.2 s, the rest dimmed) and, for D_LED1/D_LED2, the LED count (`cfg.ArgbLeds`, then a rescan). Header: Find my LEDs (`TestHeaders`) and Rescan. CPU with the page open: 0.49% (Lighting: 0.79%).
-  - A layout editor that shows real LED dots, with box-select for zones and identify/pulse.
+  - A layout editor that shows real LED dots, with box-select for zones and identify/pulse. **Done 20 Dec 2026** (`UI/CanvasView.cs`, `UI/LayoutEditor.cs`): drag across empty canvas (or Shift/Ctrl/Alt-drag) to pick LEDs; the bar under the canvas colours them (that makes a zone), saves/renames the zone, identifies them (they breathe white, the rest dims) or clears. Zones (`AppConfig.Zones`) sit on the left card with a colour dot, on/off and a right-click menu, and are applied after the effect in `Render`. Right-click a device: identify, pick all its LEDs, turn 90°, turn off, undo. Keys: arrows/WASD nudge (Shift ×5), Q/E turn, I, Esc, Ctrl+Z.
+  - **Phase 1 idle CPU** (30 s, `Off` profile = static colour): window 0.020% (Phase 0: 0.042%), tray 0.016% (Phase 0: 0.029%). Effects previews and Devices strips stop when their page is hidden.
   - Per-device colour in 2 clicks. **Done** (Devices page).
   - The review leftovers from section 7.
 - **Phase 2, cooling:**
