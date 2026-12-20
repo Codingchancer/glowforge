@@ -15,6 +15,7 @@ public sealed class LightEngine : IDisposable
     public readonly OrgbClient Client = new();
     public volatile string Status = "Starting…";
     public volatile bool Paused;
+    public volatile float BrightnessOverride = float.NaN;   // an automation rule's brightness (0 = off), NaN = the user's
     // true between Windows going to sleep and waking up: nothing is sent and no rescan starts
     public volatile bool Suspended;
     public float Fps;
@@ -268,7 +269,7 @@ public sealed class LightEngine : IDisposable
             Array.Copy(result.Px, preview, preview.Length);
         }
 
-        float gb = Config.Brightness;
+        float gb = float.IsNaN(BrightnessOverride) ? Config.Brightness : BrightnessOverride;
         // Identify: the chosen LEDs breathe white for a few seconds while everything else dims
         if (identifyReq != null) { identifying = identifyReq; identifyUntil = t + 3.2; identifyReq = null; }
         if (identifying != null && t > identifyUntil) { identifying = null; dirty = true; }

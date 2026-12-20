@@ -25,7 +25,7 @@ sealed class MainForm : Form
     IconButton playBtn;
     LedStrip ledStrip;
     Control lightingPage;
-    enum Page { Lighting, Effects, Devices, Cooling, Monitoring }
+    enum Page { Lighting, Effects, Devices, Automation, Cooling, Monitoring }
     EffectsPage effectsPage;
     DevicesPage devicesPage;
     Page page;
@@ -50,6 +50,7 @@ sealed class MainForm : Form
     readonly FanService fans;
     readonly CoolingPanel cooling;
     readonly MonitoringPage monitoring;
+    readonly AutomationPage automation;
     readonly NotifyIcon tray;
     readonly System.Windows.Forms.Timer frameTimer = new() { Interval = 33 };
     readonly System.Windows.Forms.Timer slowTimer = new() { Interval = 250 };
@@ -60,6 +61,9 @@ sealed class MainForm : Form
     RgbDevice[] listed = Array.Empty<RgbDevice>();
     Profile manualProfile;
     bool autoSwitched;
+    string autoWhy = "";
+    Automation auto;
+    long playlistNext;
     int slowTicks;
     (int, bool, bool) painted;
     readonly SelfUsage usage = new();
@@ -69,6 +73,12 @@ sealed class MainForm : Form
         cfg = AppConfig.Load();
         eng = new LightEngine(cfg);
         fans = new FanService(cfg);
+        auto = new Automation(cfg, () => fans.Temps);
+        SystemEvents.SessionSwitch += (_, e) =>
+        {
+            if (e.Reason is SessionSwitchReason.SessionLock) auto.Locked = true;
+            else if (e.Reason is SessionSwitchReason.SessionUnlock) auto.Locked = false;
+        };
         allowShow = !(startMinimized || cfg.StartMinimized);
         manualProfile = eng.Active;
 
@@ -88,6 +98,9 @@ sealed class MainForm : Form
         monitoring = new MonitoringPage(fans, cfg) { Dock = DockStyle.Fill, Visible = false, CoolingVisible = () => cooling.Visible };
         monitoring.Changed += MarkDirty;
         cooling.MonitoringVisible = () => monitoring.Visible;
+        automation = new AutomationPage(cfg, cooling.SensorName, () => fans.Temps) { Dock = DockStyle.Fill, Visible = false };
+        automation.Changed += MarkDirty;
+        AutomationChanged += automation.Show;
         lightingPage = BuildLightingPage();
         effectsPage = new EffectsPage(cfg, () => eng.Active) { Dock = DockStyle.Fill, Visible = false };
         effectsPage.Use += UseEffect;
@@ -99,6 +112,7 @@ sealed class MainForm : Form
         // docking: the last added is laid out first, so the player bar spans the full width
         Controls.Add(cooling);
         Controls.Add(monitoring);
+        Controls.Add(automation);
         Controls.Add(effectsPage);
         Controls.Add(devicesPage);
         Controls.Add(lightingPage);
@@ -108,7 +122,7 @@ sealed class MainForm : Form
         Controls.Add(player);
         // Tab goes the way the eye reads: sidebar, the page, then the player bar
         sidebar.TabIndex = 0;
-        lightingPage.TabIndex = effectsPage.TabIndex = devicesPage.TabIndex = cooling.TabIndex = monitoring.TabIndex = 1;
+        lightingPage.TabIndex = effectsPage.TabIndex = devicesPage.TabIndex = cooling.TabIndex = monitoring.TabIndex = automation.TabIndex = 1;
         player.TabIndex = 2;
         Theme.Apply(this);
         ShowPage(Page.Lighting);
@@ -385,7 +399,7 @@ sealed class MainForm : Form
         var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
         var menu = BuildSettingsMenu();
         settings.Click += (_, _) => menu.Show(settings, new Point(settings.Width, 0));
-        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling), (Page.Monitoring, "\uE9D9", "Monitoring", monitoring) };
+        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Automation, "\uE945", "Automation", automation), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling), (Page.Monitoring, "\uE9D9", "Monitoring", monitoring) };
         // docked to the top: the last added is laid out first, so add bottom-up
         foreach (var (pg, glyph, name, view) in order.Reverse())
         {
@@ -940,7 +954,7 @@ sealed class MainForm : Form
     void SlowTick()
     {
         status.Text = eng.Paused ? "Paused. The lights are off until you press play."
-            : $"{(eng.Idle ? "Colours not changing" : $"{eng.Fps:0} FPS")} · {eng.Status}{(autoSwitched ? " · switched automatically for a running app" : "")}";
+            : $"{(eng.Idle ? "Colours not changing" : $"{eng.Fps:0} FPS")} · {eng.Status}{(autoSwitched ? " · " + autoWhy : "")}{(float.IsNaN(eng.BrightnessOverride) ? "" : eng.BrightnessOverride == 0 ? " · lights off by a rule" : $" · brightness {eng.BrightnessOverride * 100:0}% by a rule")}";
         if (eng.TestHeaders) status.Text = eng.TestInfo + "    Untick Settings > Test ARGB headers to stop.";
         if (slowTicks % 8 == 0) usage.Update();
         var tip = (eng.Paused ? "" : eng.TestHeaders ? status.Text : eng.LedReport) + "\nGlowForge uses " + usage.Text;
@@ -950,20 +964,76 @@ sealed class MainForm : Form
         else if (!eng.NeedsKeys && KeyHook.Installed) KeyHook.Uninstall();
 
         if (++slowTicks % 4 != 0) return;
+        Automate();
+    }
+
+    string lastExe;
+
+    // Once a second: rules first, then the per-profile app list, then the playlist; otherwise the user's own pick.
+    void Automate()
+    {
         var exe = Foreground.ExeName();
-        if (exe == null || exe.Equals("GlowForge", StringComparison.OrdinalIgnoreCase)) return;
-        var match = cfg.Profiles.FirstOrDefault(p => p.MatchesApp(exe));
-        if (match != null && match != eng.Active)
+        if (exe != null && !exe.Equals("GlowForge", StringComparison.OrdinalIgnoreCase)) lastExe = exe;   // GlowForge in front changes nothing
+        var r = auto.Evaluate(lastExe, DateTime.Now);
+
+        float b = r.Brightness ?? float.NaN;
+        if (!(float.IsNaN(b) && float.IsNaN(eng.BrightnessOverride)) && b != eng.BrightnessOverride) { eng.BrightnessOverride = b; eng.Touch(); }
+        // the player bar shows the brightness that's really used; the slider keeps the user's own
+        string bl = float.IsNaN(b) ? brightBar.Value + "%" : $"{b * 100:0}%*";
+        if (brightLabel.Text != bl)
         {
-            if (!autoSwitched) manualProfile = eng.Active;
-            SetProfile(match, manual: false);
-            autoSwitched = true;
+            brightLabel.Text = bl;
+            Theme.Tips.SetToolTip(brightLabel, float.IsNaN(b) ? null : $"A rule sets the brightness to {b * 100:0}% right now (when {r.BrightnessRule.WhenText(cooling.SensorName)}). The slider is your own setting, used again when the rule lets go.");
         }
-        else if (match == null && autoSwitched)
+
+        Profile want = null;
+        string why = null;
+        if (r.Profile != null && cfg.Profiles.FirstOrDefault(p => p.Name == r.Profile) is { } rp)
+        {
+            want = rp;
+            why = "rule: when " + r.ProfileRule.WhenText(cooling.SensorName);
+        }
+        else if (lastExe != null && cfg.Profiles.FirstOrDefault(p => p.MatchesApp(lastExe)) is { } ap)
+        {
+            want = ap;
+            why = "switched automatically for " + lastExe;
+        }
+        AutomationChanged?.Invoke(r);
+
+        if (want != null)
+        {
+            autoWhy = why;
+            if (want == eng.Active) { autoSwitched = autoSwitched || want != manualProfile; return; }
+            if (!autoSwitched) manualProfile = eng.Active;
+            SetProfile(want, manual: false);
+            autoSwitched = true;
+            return;
+        }
+        if (autoSwitched)
         {
             autoSwitched = false;
             SetProfile(cfg.Profiles.Contains(manualProfile) ? manualProfile : cfg.Profiles[0], manual: false);
+            playlistNext = 0;
         }
+        Playlist();
+    }
+
+    public event Action<AutoResult> AutomationChanged;
+
+    // The playlist moves the user's own pick along: a manual change just continues from there.
+    void Playlist()
+    {
+        var pl = cfg.Playlist;
+        var list = pl.Enabled ? pl.Profiles.Select(n => cfg.Profiles.FirstOrDefault(p => p.Name == n)).Where(p => p != null).ToList() : new();
+        if (list.Count < 2 || eng.Paused) { playlistNext = 0; return; }
+        long now = Environment.TickCount64;
+        if (playlistNext == 0) { playlistNext = now + (long)(Math.Max(0.5f, pl.Minutes) * 60000); return; }
+        if (now < playlistNext) return;
+        playlistNext = now + (long)(Math.Max(0.5f, pl.Minutes) * 60000);
+        int i = list.IndexOf(eng.Active);
+        var next = list[(i + 1) % list.Count];
+        manualProfile = next;
+        SetProfile(next, manual: false);
     }
 
     void MarkDirty() { eng.Touch(); saveTimer.Stop(); saveTimer.Start(); }
