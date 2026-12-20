@@ -87,6 +87,8 @@ public sealed class AppConfig
     public string ActiveProfile = "Rainbow + Ripples";
     public Dictionary<string, DeviceLayout> Layouts = new();
     public Dictionary<string, FanSetting> Fans = new();   // fan header id -> setting (lock the AppConfig to change)
+    public List<FanCurve> Curves = new();
+    public List<string> Pinned = new();                   // sensor keys pinned on the Monitoring page                 // shared fan curves (lock the AppConfig to change)
     public List<string> Favourites = new();               // effect ids starred on the Effects page
     public List<LedZone> Zones = new();                   // named groups of LEDs, made by box-selecting on the canvas
     public List<Profile> Profiles = new();

@@ -25,7 +25,7 @@ sealed class MainForm : Form
     IconButton playBtn;
     LedStrip ledStrip;
     Control lightingPage;
-    enum Page { Lighting, Effects, Devices, Cooling }
+    enum Page { Lighting, Effects, Devices, Cooling, Monitoring }
     EffectsPage effectsPage;
     DevicesPage devicesPage;
     Page page;
@@ -49,6 +49,7 @@ sealed class MainForm : Form
     readonly ParamPanel paramPanel;
     readonly FanService fans;
     readonly CoolingPanel cooling;
+    readonly MonitoringPage monitoring;
     readonly NotifyIcon tray;
     readonly System.Windows.Forms.Timer frameTimer = new() { Interval = 33 };
     readonly System.Windows.Forms.Timer slowTimer = new() { Interval = 250 };
@@ -84,6 +85,9 @@ sealed class MainForm : Form
         paramPanel = new ParamPanel(eng.Sync) { Dock = DockStyle.Fill };
 
         cooling = new CoolingPanel(fans, cfg) { Dock = DockStyle.Fill, Visible = false };
+        monitoring = new MonitoringPage(fans, cfg) { Dock = DockStyle.Fill, Visible = false, CoolingVisible = () => cooling.Visible };
+        monitoring.Changed += MarkDirty;
+        cooling.MonitoringVisible = () => monitoring.Visible;
         lightingPage = BuildLightingPage();
         effectsPage = new EffectsPage(cfg, () => eng.Active) { Dock = DockStyle.Fill, Visible = false };
         effectsPage.Use += UseEffect;
@@ -94,6 +98,7 @@ sealed class MainForm : Form
         devicesPage.Changed += () => { MarkDirty(); RefreshDevices(); };
         // docking: the last added is laid out first, so the player bar spans the full width
         Controls.Add(cooling);
+        Controls.Add(monitoring);
         Controls.Add(effectsPage);
         Controls.Add(devicesPage);
         Controls.Add(lightingPage);
@@ -103,7 +108,7 @@ sealed class MainForm : Form
         Controls.Add(player);
         // Tab goes the way the eye reads: sidebar, the page, then the player bar
         sidebar.TabIndex = 0;
-        lightingPage.TabIndex = effectsPage.TabIndex = devicesPage.TabIndex = cooling.TabIndex = 1;
+        lightingPage.TabIndex = effectsPage.TabIndex = devicesPage.TabIndex = cooling.TabIndex = monitoring.TabIndex = 1;
         player.TabIndex = 2;
         Theme.Apply(this);
         ShowPage(Page.Lighting);
@@ -380,7 +385,7 @@ sealed class MainForm : Form
         var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
         var menu = BuildSettingsMenu();
         settings.Click += (_, _) => menu.Show(settings, new Point(settings.Width, 0));
-        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling) };
+        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling), (Page.Monitoring, "\uE9D9", "Monitoring", monitoring) };
         // docked to the top: the last added is laid out first, so add bottom-up
         foreach (var (pg, glyph, name, view) in order.Reverse())
         {

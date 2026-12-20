@@ -47,7 +47,13 @@ abstract class Pressable : Control
         readonly Pressable owner;
         public PressAccessible(Pressable p) : base(p) { owner = p; }
         public override string DefaultAction => "Press";
-        public override void DoDefaultAction() => owner.Press();
+        // Pressed after the accessibility call has returned: a button that opens a dialog can't start its own
+        // message loop inside that call, and an exception would vanish in it. This way both behave as a real click.
+        public override void DoDefaultAction()
+        {
+            if (owner.IsHandleCreated) owner.BeginInvoke(owner.Press);
+            else owner.Press();
+        }
         public override AccessibleStates State => base.State | owner.ExtraState;
     }
 }
@@ -666,6 +672,13 @@ sealed class Dialog : Form
         if (f.ShowDialog(owner) != DialogResult.OK) return null;
         var v = f.field.Box.Text.Trim();
         return v.Length > 0 ? v : null;
+    }
+
+    // A plain yes/no where yes isn't destructive.
+    public static bool Okay(IWin32Window owner, string title, string message, string yes)
+    {
+        using var f = new Dialog(title, message, null, yes, BtnKind.Primary);
+        return f.ShowDialog(owner) == DialogResult.OK;
     }
 
     // Cancel has the focus: deleting takes a deliberate press.
