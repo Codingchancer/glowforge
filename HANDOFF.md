@@ -5,7 +5,8 @@ GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan 
 This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1. Read all of it before you change anything.
 
 **Where things stand right now:**
-- Phase 0 (fan guard, idle mode, frame pacing) and Phase 1 (UI shell) are done and committed. Next is **Phase 2, cooling** (section 8), plus the Phase 0 benchmark leftovers (section 7, item 2).
+- Phase 0 (fan guard, idle mode, frame pacing) and Phase 1 (UI shell) are done and committed. Next is **Phase 2, cooling** (section 8), plus the Phase 0 benchmark leftovers (section 7, item 3).
+- **Phase 2 has not started.** A first attempt was stopped during its deep-research step, before any notes, report or code. Start it fresh with the Phase 2 starter prompt in section 9.
 - GlowForge is running the latest build **without admin**. It gets admin from the startup task at the next logon; until then fan control is off and the BIOS has the fans.
 - The GPU RGB chip still doesn't answer. **Next step:** the user shuts the PC down with the power off for ~10 s, then run `--probe --gpu-scan` (section 7, item 1).
 
