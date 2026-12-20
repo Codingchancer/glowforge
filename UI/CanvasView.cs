@@ -70,9 +70,65 @@ sealed class CanvasView : Control
 
     RectangleF ToScreen(DeviceLayout l) => new(area.X + l.X * scale, area.Y + l.Y * scale, l.W * scale, l.H * scale);
 
+    // While the window edge is dragged, the canvas shows a snapshot taken when the drag began, scaled to fit
+    // (a full paint, about 4 ms, made dragging stutter). It is painted for real again when the drag ends.
+    Bitmap snap;
+    RectangleF snapArea;
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        LiveResize.Started += TakeSnapshot;
+        LiveResize.Ended += DropSnapshot;
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        LiveResize.Started -= TakeSnapshot;
+        LiveResize.Ended -= DropSnapshot;
+        DropSnapshot();
+        base.OnHandleDestroyed(e);
+    }
+
+    void TakeSnapshot()
+    {
+        DropSnapshot();
+        if (!Visible || Width < 2 || Height < 2) return;
+        snap = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(snap)) PaintScene(g);
+        snapArea = area;
+    }
+
+    void DropSnapshot()
+    {
+        if (snap == null) return;
+        snap.Dispose();
+        snap = null;
+        Invalidate();
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
+        if (snap != null && snapArea.Width > 0)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Bg);
+            scale = Math.Min((Width - 24f) / LightEngine.CW, (Height - 24f) / LightEngine.CH);
+            if (scale <= 0) return;
+            area = new RectangleF((Width - LightEngine.CW * scale) / 2, (Height - LightEngine.CH * scale) / 2, LightEngine.CW * scale, LightEngine.CH * scale);
+            float k = area.Width / snapArea.Width;
+            // smooth scaling of a whole-canvas image is itself ~4 ms in GDI+; the plain kind is fast and only shows mid-drag
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImage(snap, new RectangleF(area.X - snapArea.X * k, area.Y - snapArea.Y * k, snap.Width * k, snap.Height * k));
+            return;
+        }
+        PaintScene(e.Graphics);
+    }
+
+    void PaintScene(Graphics g)
+    {
         g.Clear(Theme.Bg);
         scale = Math.Min((Width - 24f) / LightEngine.CW, (Height - 24f) / LightEngine.CH);
         if (scale <= 0) return;

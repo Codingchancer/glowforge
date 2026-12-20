@@ -1,11 +1,11 @@
-﻿#pragma warning disable WFO1000
+#pragma warning disable WFO1000
 using System.Drawing.Drawing2D;
 using GlowForge.Engine;
 
 namespace GlowForge.UI;
 
 // Cooling page: one card per fan header (FanControl style), the shared curves on the right.
-sealed class CoolingPanel : Panel
+sealed class CoolingPanel : DockPanel
 {
     readonly FanService fans;
     readonly AppConfig cfg;
@@ -28,10 +28,10 @@ sealed class CoolingPanel : Panel
         Padding = new Padding(20, 14, 20, 6);
 
         // Without admin rights the page is one card that says why and offers the restart.
-        var top = new Panel { Dock = DockStyle.Top, Height = 150, Padding = new Padding(0, 6, 0, 0), Visible = !FanService.IsAdmin };
+        var top = new DockPanel { Dock = DockStyle.Top, Height = 150, Padding = new Padding(0, 6, 0, 0), Visible = !FanService.IsAdmin };
         var card = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 14, 18, 16) };
         adminBtn.Click += (_, _) => RestartAsAdmin?.Invoke();
-        var btnRow = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.Panel };
+        var btnRow = new DockPanel { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.Panel };
         btnRow.Controls.Add(adminBtn);
         card.Controls.Add(new Label
         {
@@ -124,7 +124,7 @@ sealed class CoolingPanel : Panel
 
     Control BuildCurves()
     {
-        var side = new Panel { Dock = DockStyle.Right, Width = 340, Padding = new Padding(12, 10, 0, 6), BackColor = Theme.Bg };
+        var side = new DockPanel { Dock = DockStyle.Right, Width = 340, Padding = new Padding(12, 10, 0, 6), BackColor = Theme.Bg };
         var card = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(14, 10, 14, 12) };
         var buttons = buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, WrapContents = false, BackColor = Theme.Panel, Padding = new Padding(0, 6, 0, 0) };
         var add = new FlatBtn("New curve", AddCurve, BtnKind.Primary, "\uE710");

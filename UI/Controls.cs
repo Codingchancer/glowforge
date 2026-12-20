@@ -6,7 +6,7 @@ namespace GlowForge.UI;
 
 // A card with anti-aliased rounded corners. BackColor is the card colour, so child controls blend in;
 // the corners are painted in the parent's colour.
-class RoundPanel : Panel
+class RoundPanel : DockPanel
 {
     public int Radius { get; set; } = 10;
     public Color Border { get; set; } = Color.Empty;
@@ -92,36 +92,6 @@ sealed class NavButton : Pressable
         TextRenderer.DrawText(g, glyph, icon, new Rectangle(0, 8, Width, 28), col, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         using var small = new Font(Theme.Body.FontFamily, 7.5f, selected ? FontStyle.Bold : FontStyle.Regular);
         TextRenderer.DrawText(g, Text, small, new Rectangle(0, 37, Width, 18), selected ? Theme.Text : Theme.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-    }
-}
-
-// Round icon button for the player bar. Primary = filled accent circle.
-sealed class IconButton : Pressable
-{
-    string glyph;
-    public bool Primary { get; set; }
-    public string Glyph { get => glyph; set { glyph = value; Invalidate(); } }
-
-    public IconButton(string glyph, string tip, int size = 36)
-    {
-        this.glyph = glyph;
-        Size = new Size(size, size);
-        AccessibleName = tip;
-        Tip = tip;
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Side);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color fill = Primary ? (Down ? Theme.Accent : Hover ? Theme.AccentHi : Theme.Accent)
-                             : (Down ? Theme.Input : Hover ? Theme.Panel : Color.Empty);
-        if (!fill.IsEmpty) { using var b = new SolidBrush(fill); g.FillEllipse(b, 1, 1, Width - 3, Height - 3); }
-        if (ShowRing) { using var fp = new Pen(Theme.AccentHi, 1.5f); g.DrawEllipse(fp, 1, 1, Width - 3, Height - 3); }
-        using var f = new Font(Theme.IconFont, Primary ? 13f : 11f);
-        TextRenderer.DrawText(g, glyph, f, ClientRectangle, Primary ? Color.White : Hover ? Theme.Text : Theme.Dim,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }
 
@@ -244,42 +214,5 @@ sealed class Slider : Control
         using var ring = new Pen(Focused && ShowFocusCues ? Theme.Text : Theme.Accent, 2f);
         g.DrawEllipse(ring, x - r, cy - r, 2 * r, 2 * r);
         if (Focused && ShowFocusCues) { using var halo = new Pen(Color.FromArgb(120, Theme.AccentHi), 2f); g.DrawEllipse(halo, x - r - 3, cy - r - 3, 2 * r + 6, 2 * r + 6); }
-    }
-}
-
-// A thin line of the LEDs' real colours (left to right as placed on the canvas): the one bright thing in the chrome.
-sealed class LedStrip : Control
-{
-    readonly Engine.LightEngine eng;
-    Color[] cols = Array.Empty<Color>();
-
-    public LedStrip(Engine.LightEngine engine)
-    {
-        eng = engine;
-        BackColor = Theme.Side;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-    }
-
-    public void RefreshFrame()
-    {
-        var list = new List<Color>();
-        lock (eng.Sync)
-            foreach (var d in eng.Devices.Where(d => d.Layout.Enabled).OrderBy(d => d.Layout.X))
-                list.AddRange(d.Shown);
-        cols = list.ToArray();
-        Invalidate();
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.Clear(BackColor);
-        if (cols.Length == 0 || eng.Paused) return;
-        float w = Width / (float)cols.Length;
-        for (int i = 0; i < cols.Length; i++)
-        {
-            using var b = new SolidBrush(cols[i]);
-            g.FillRectangle(b, i * w, 0, w + 1, Height);
-        }
     }
 }

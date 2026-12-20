@@ -1,4 +1,4 @@
-﻿#pragma warning disable WFO1000
+#pragma warning disable WFO1000
 using System.Drawing.Drawing2D;
 using GlowForge.Engine;
 
@@ -6,7 +6,7 @@ namespace GlowForge.UI;
 
 // Monitoring: every sensor GlowForge can read, grouped by hardware, with the last 5 minutes as a trace.
 // One owner-drawn table (not a control per sensor), repainted once a second only while the page shows.
-sealed class MonitoringPage : Panel
+sealed class MonitoringPage : DockPanel
 {
     readonly FanService fans;
     readonly AppConfig cfg;
@@ -27,10 +27,10 @@ sealed class MonitoringPage : Panel
         scroll = new ScrollPanel(table) { Dock = DockStyle.Fill };
         scroll.Scrolled += table.Invalidate;
 
-        var head = new Panel { Dock = DockStyle.Top, Height = 38, BackColor = Theme.Bg };
+        var head = new DockPanel { Dock = DockStyle.Top, Height = 38, BackColor = Theme.Bg };
         head.Controls.Add(new Label { Text = "Monitoring", Font = Theme.Title, Dock = DockStyle.Fill, Height = 34 });
         filter.Margin = new Padding(0);
-        var fwrap = new Panel { Dock = DockStyle.Right, Width = 240, Padding = new Padding(0, 4, 0, 6), BackColor = Theme.Bg };
+        var fwrap = new DockPanel { Dock = DockStyle.Right, Width = 240, Padding = new Padding(0, 4, 0, 6), BackColor = Theme.Bg };
         filter.Dock = DockStyle.Fill;
         fwrap.Controls.Add(filter);
         head.Controls.Add(fwrap);
@@ -135,7 +135,7 @@ sealed class MonitoringPage : Panel
         public SensorTable(MonitoringPage p)
         {
             page = p;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
             TabStop = true;
             AccessibleName = "Sensors";
             AccessibleRole = AccessibleRole.Table;
@@ -180,6 +180,11 @@ sealed class MonitoringPage : Panel
             sel = Math.Min(sel, lines.Count - 1);
             Invalidate();
         }
+
+        // the table is as tall as all its rows; on a resize only the part in view is repainted
+        // (repainting the whole height, rows out of view included, cost ~4 ms per step of a window drag)
+        Rectangle InView => Parent is ScrollPanel sp ? Rectangle.Intersect(ClientRectangle, sp.View) : ClientRectangle;
+        protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Invalidate(InView); }
 
         int Top(int i) { int y = ColsH; for (int k = 0; k < i; k++) y += lines[k].Heading != null ? HeadH : RowH; return y; }
         int At(int y)
@@ -244,6 +249,7 @@ sealed class MonitoringPage : Panel
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 
         static readonly Font NumFont = new(Theme.Body.FontFamily, 10f, FontStyle.Bold);
+        readonly TextBatch text = new();
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -257,15 +263,16 @@ sealed class MonitoringPage : Panel
                 TextRenderer.DrawText(g, msg, Theme.Body, new Rectangle(4, 8, Width - 8, 40), Theme.Dim, TextFormatFlags.Left | TextFormatFlags.NoPadding);
                 return;
             }
-            // column titles
+            // column titles (all text goes in one batch at the end: see TextBatch)
+            var text = this.text;
             var c0 = Cols(0, ColsH);
-            TextRenderer.DrawText(g, "Sensor", Theme.Small, c0.name, Theme.Dim, L);
-            TextRenderer.DrawText(g, "Now", Theme.Small, c0.now, Theme.Dim, R);
-            TextRenderer.DrawText(g, "Last 5 minutes", Theme.Small, new Rectangle(c0.trace.X, 0, c0.trace.Width, ColsH), Theme.Dim, L);
-            TextRenderer.DrawText(g, "Low", Theme.Small, c0.lo, Theme.Dim, R);
-            TextRenderer.DrawText(g, "High", Theme.Small, c0.hi, Theme.Dim, R);
+            text.Add("Sensor", Theme.Small, c0.name, Theme.Dim, L);
+            text.Add("Now", Theme.Small, c0.now, Theme.Dim, R);
+            text.Add("Last 5 minutes", Theme.Small, new Rectangle(c0.trace.X, 0, c0.trace.Width, ColsH), Theme.Dim, L);
+            text.Add("Low", Theme.Small, c0.lo, Theme.Dim, R);
+            text.Add("High", Theme.Small, c0.hi, Theme.Dim, R);
 
-            var clip = e.ClipRectangle;
+            var clip = Rectangle.Intersect(e.ClipRectangle, InView);
             int y = ColsH;
             for (int i = 0; i < lines.Count; i++)
             {
@@ -278,11 +285,11 @@ sealed class MonitoringPage : Panel
                     int tx = 4;
                     if (foldable)
                     {
-                        TextRenderer.DrawText(g, ln.Pinned ? "\uE76C" : "\uE70D", Theme.IconTiny, new Rectangle(4, y + 10, 14, h - 10), Theme.Dim, L);
+                        text.Add(ln.Pinned ? "\uE76C" : "\uE70D", Theme.IconTiny, new Rectangle(4, y + 10, 14, h - 10), Theme.Dim, L);
                         tx = 22;
                     }
-                    TextRenderer.DrawText(g, ln.Heading, Theme.Head, new Rectangle(tx, y + 10, Width - tx - 8, h - 10), Theme.Text, L);
-                    if (ln.Pinned) TextRenderer.DrawText(g, $"{ln.Count} sensors", Theme.Small, new Rectangle(4, y + 10, Width - 12, h - 10), Theme.Dim, R);
+                    text.Add(ln.Heading, Theme.Head, new Rectangle(tx, y + 10, Width - tx - 8, h - 10), Theme.Text, L);
+                    if (ln.Pinned) text.Add($"{ln.Count} sensors", Theme.Small, new Rectangle(4, y + 10, Width - 12, h - 10), Theme.Dim, R);
                     using var line = new Pen(Theme.Line);
                     g.DrawLine(line, 4, y + h - 1, Width - 4, y + h - 1);
                     y += h;
@@ -290,8 +297,8 @@ sealed class MonitoringPage : Panel
                 }
                 if (ln.SubKey != null)
                 {
-                    TextRenderer.DrawText(g, ln.Pinned ? "\uE76C" : "\uE70D", Theme.IconTiny, new Rectangle(14, y, 14, h), Theme.Dim, L);
-                    TextRenderer.DrawText(g, ln.Sub, Theme.Body, new Rectangle(32, y, Width - 40, h), Theme.Dim, L);
+                    text.Add(ln.Pinned ? "\uE76C" : "\uE70D", Theme.IconTiny, new Rectangle(14, y, 14, h), Theme.Dim, L);
+                    text.Add(ln.Sub, Theme.Body, new Rectangle(32, y, Width - 40, h), Theme.Dim, L);
                     y += h;
                     continue;
                 }
@@ -305,28 +312,29 @@ sealed class MonitoringPage : Panel
                     g.FillPath(b, path);
                     if (i == sel && Focused && ShowFocusCues) { using var p = new Pen(Theme.Text, 1.6f); g.DrawPath(p, path); }
                 }
-                TextRenderer.DrawText(g, s.Name, Theme.Body, new Rectangle(c.name.X + 10, c.name.Y, c.name.Width - 10, h), Theme.Text, L);
-                TextRenderer.DrawText(g, Format(s.Type, s.Value), NumFont, c.now, Theme.Text, R);
+                text.Add(s.Name, Theme.Body, new Rectangle(c.name.X + 10, c.name.Y, c.name.Width - 10, h), Theme.Text, L);
+                text.Add(Format(s.Type, s.Value), NumFont, c.now, Theme.Text, R);
 
                 var hist = page.fans.History.Get(s.Key);
                 var vals = hist.Where(v => !float.IsNaN(v)).ToArray();
                 if (vals.Length > 0)
                 {
-                    TextRenderer.DrawText(g, Format(s.Type, vals.Min()), Theme.Body, c.lo, Theme.Dim, R);
-                    TextRenderer.DrawText(g, Format(s.Type, vals.Max()), Theme.Body, c.hi, Theme.Dim, R);
+                    text.Add(Format(s.Type, vals.Min()), Theme.Body, c.lo, Theme.Dim, R);
+                    text.Add(Format(s.Type, vals.Max()), Theme.Body, c.hi, Theme.Dim, R);
                 }
                 DrawTrace(g, c.trace, hist, s.Type);
 
                 // pin: a filled star when pinned, an outline on hover, nothing otherwise
                 if (ln.Pinned || i == hot || i == sel)
-                    TextRenderer.DrawText(g, ln.Pinned ? "\uE735" : "\uE734", Theme.IconSmall, c.pin, ln.Pinned ? Theme.Text : Theme.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    text.Add(ln.Pinned ? "\uE735" : "\uE734", Theme.IconSmall, c.pin, ln.Pinned ? Theme.Text : Theme.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                 y += h;
             }
+            text.Flush(g);
         }
 
         static void DrawTrace(Graphics g, Rectangle r, float[] hist, string type)
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = LiveResize.Active ? SmoothingMode.HighSpeed : SmoothingMode.AntiAlias;   // mid-drag: speed first
             if (hist.Length < 2) return;
             // the base line only under the part that has data, so a fresh trace doesn't look like an empty rule
             float bx = r.Right - (hist.Length - 1) * r.Width / (float)(SensorHistory.Length - 1);
@@ -353,7 +361,7 @@ sealed class MonitoringPage : Panel
                 if (pts.Count >= 2)
                 {
                     var area = new List<PointF>(pts) { new(pts[^1].X, r.Bottom), new(pts[0].X, r.Bottom) };
-                    g.FillPolygon(fill, area.ToArray());
+                    if (!LiveResize.Active) g.FillPolygon(fill, area.ToArray());   // mid-drag: the line only (the see-through fill is the slow part)
                     g.DrawLines(pen, pts.ToArray());
                 }
                 pts.Clear();

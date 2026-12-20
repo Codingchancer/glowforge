@@ -285,13 +285,185 @@ sealed class Field : Control
     }
 }
 
+// Moves several child controls in ONE Windows call (DeferWindowPos). Moving them one by one costs about
+// 1 ms each per step of a window drag; batched it's about a third of that.
+static class Batch
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr BeginDeferWindowPos(int n);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr DeferWindowPos(IntPtr d, IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EndDeferWindowPos(IntPtr d);
+
+    public static void SetBounds(Control parent, List<(Control c, Rectangle r)> moves)
+    {
+        moves.RemoveAll(m => m.c.Bounds == m.r);
+        if (moves.Count == 0) return;
+        if (moves.Count == 1 || moves.Any(m => !m.c.IsHandleCreated))
+        {
+            foreach (var (c, r) in moves) c.SetBounds(r.X, r.Y, r.Width, r.Height);
+            return;
+        }
+        var dw = BeginDeferWindowPos(moves.Count);
+        foreach (var (c, r) in moves)
+            if (dw != IntPtr.Zero) dw = DeferWindowPos(dw, c.Handle, IntPtr.Zero, r.X, r.Y, r.Width, r.Height, 0x0004 | 0x0010);   // NOZORDER | NOACTIVATE
+        if (dw == IntPtr.Zero) { foreach (var (c, r) in moves) c.SetBounds(r.X, r.Y, r.Width, r.Height); return; }
+        // each child reports its new bounds back (WM_WINDOWPOSCHANGED) and lays itself out; the parent mustn't
+        // start its own layout again from those reports
+        parent.SuspendLayout();
+        try { EndDeferWindowPos(dw); }
+        finally { parent.ResumeLayout(false); }
+        // a child that sized itself on the way (wrapping text, a stack that grew) needs the others placed again, once
+        if (moves.Any(m => m.c.Size != m.r.Size) && again.Add(parent))
+        {
+            try { parent.PerformLayout(); }
+            finally { again.Remove(parent); }
+        }
+    }
+
+    static readonly HashSet<Control> again = new();
+}
+
+// WinForms docking (Top/Bottom/Left/Right/Fill, last added docks first) with the moves batched.
+// Containers with any undocked child use the normal layout, so anchors keep working.
+sealed class BatchDock : System.Windows.Forms.Layout.LayoutEngine
+{
+    public static readonly BatchDock Instance = new();
+    static readonly System.Windows.Forms.Layout.LayoutEngine Normal = new Panel().LayoutEngine;
+
+    public override bool Layout(object container, LayoutEventArgs e)
+    {
+        var p = (Control)container;
+        var kids = p.Controls;
+        for (int i = 0; i < kids.Count; i++)
+            if (kids[i].Dock == DockStyle.None && kids[i].Visible) return Normal.Layout(container, e);
+        var r = p.DisplayRectangle;
+        var moves = new List<(Control, Rectangle)>(kids.Count);
+        for (int i = kids.Count - 1; i >= 0; i--)
+        {
+            var c = kids[i];
+            if (!c.Visible) continue;
+            int h = c.AutoSize && c.Dock is DockStyle.Top or DockStyle.Bottom ? c.GetPreferredSize(new Size(r.Width, 1)).Height : c.Height;
+            int w = c.AutoSize && c.Dock is DockStyle.Left or DockStyle.Right ? c.GetPreferredSize(new Size(1, r.Height)).Width : c.Width;
+            Rectangle b;
+            switch (c.Dock)
+            {
+                case DockStyle.Top: b = new(r.X, r.Y, r.Width, h); r.Y += h; r.Height -= h; break;
+                case DockStyle.Bottom: b = new(r.X, r.Bottom - h, r.Width, h); r.Height -= h; break;
+                case DockStyle.Left: b = new(r.X, r.Y, w, r.Height); r.X += w; r.Width -= w; break;
+                case DockStyle.Right: b = new(r.Right - w, r.Y, w, r.Height); r.Width -= w; break;
+                default: b = r; break;
+            }
+            if (b.Width < 0) b.Width = 0;
+            if (b.Height < 0) b.Height = 0;
+            if (r.Width < 0) r.Width = 0;
+            if (r.Height < 0) r.Height = 0;
+            // mid-drag, a text label that would only get wider or narrower keeps its size: its background is the
+            // panel's own colour, so nothing shows; it is sized (and its text re-wrapped) once the drag ends
+            if (LiveResize.Active && c.GetType() == typeof(Label) && c.BackColor == p.BackColor
+                && b.Location == c.Location && b.Height == c.Height && b.Width != c.Width)
+            {
+                if (stale.Add(p) && stale.Count == 1) LiveResize.Ended += Catch;
+                continue;
+            }
+            moves.Add((c, b));
+        }
+        Batch.SetBounds(p, moves);
+        return p.AutoSize;
+    }
+
+    static readonly HashSet<Control> stale = new();
+
+    static void Catch()
+    {
+        LiveResize.Ended -= Catch;
+        var list = stale.ToList();
+        stale.Clear();
+        foreach (var p in list) if (!p.IsDisposed) p.PerformLayout();
+    }
+}
+
+// A row of controls left to right, centred vertically, each at its own size; Fill takes the width the others leave.
+// Replaces a TableLayoutPanel of AutoSize columns, which measured every control again at each step of a window drag.
+sealed class HRow : Panel
+{
+    public Control Fill { get; set; }
+    // without a Fill: this control and the ones after it sit at the right end (an empty gap in between)
+    public Control RightFrom { get; set; }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        var r = DisplayRectangle;
+        int x = r.X;
+        var moves = new List<(Control, Rectangle)>();
+        // what comes after Fill keeps its own width, so Fill gets what the others leave
+        int after = 0;
+        bool past = false;
+        foreach (Control c in Controls)
+        {
+            if (c == RightFrom) past = true;
+            if (past && c.Visible) after += c.Width + c.Margin.Horizontal;
+            if (c == Fill) past = true;
+        }
+        foreach (Control c in Controls)
+        {
+            if (!c.Visible) continue;
+            if (c == RightFrom) x = Math.Max(x, r.Right - after);
+            x += c.Margin.Left;
+            var b = c == Fill
+                ? new Rectangle(x, r.Y, Math.Max(0, r.Right - x - c.Margin.Right - after), r.Height)
+                : new Rectangle(x, r.Y + c.Margin.Top + (r.Height - c.Margin.Vertical - c.Height) / 2, c.Width, c.Height);
+            moves.Add((c, b));
+            x += b.Width + c.Margin.Right;
+        }
+        Batch.SetBounds(this, moves);
+    }
+}
+
+// A Panel whose docked children move together (see BatchDock).
+class DockPanel : Panel
+{
+    public override System.Windows.Forms.Layout.LayoutEngine LayoutEngine => BatchDock.Instance;
+}
+
+// Text drawn in one batch on the raw device context. TextRenderer on a Graphics hands the GDI+ state over to GDI
+// and back at every call (~40 µs); a table with ~90 texts spent most of its paint on that. Queue the texts with
+// Add while drawing shapes with the Graphics, then Flush once at the end (texts end up on top).
+sealed class TextBatch
+{
+    readonly List<(string s, Font f, Rectangle r, Color c, TextFormatFlags fl)> items = new();
+    public void Add(string s, Font f, Rectangle r, Color c, TextFormatFlags fl) => items.Add((s, f, r, c, fl));
+
+    public void Flush(Graphics g)
+    {
+        if (items.Count == 0) return;
+        // the double buffer draws through a translation; the raw context doesn't know it, so it's applied here
+        using var m = g.Transform;
+        int dx = (int)m.OffsetX, dy = (int)m.OffsetY;
+        var dc = new Hdc(g.GetHdc());
+        try
+        {
+            foreach (var (s, f, r, c, fl) in items)
+                TextRenderer.DrawText(dc, s, f, new Rectangle(r.X + dx, r.Y + dy, r.Width, r.Height), c, fl);
+        }
+        finally { g.ReleaseHdc(dc.Handle); items.Clear(); }
+    }
+
+    sealed class Hdc : IDeviceContext
+    {
+        public readonly IntPtr Handle;
+        public Hdc(IntPtr h) => Handle = h;
+        public IntPtr GetHdc() => Handle;
+        public void ReleaseHdc() { }
+        public void Dispose() { }
+    }
+}
+
 // True while the user drags the window's edge (MainForm sets it). Pages with costly layouts keep their
 // arrangement during the drag and redo it once, on Ended, instead of at every pixel.
 static class LiveResize
 {
     public static bool Active { get; private set; }
-    public static event Action Ended;
-    public static void Begin() => Active = true;
+    public static event Action Started, Ended;
+    public static void Begin() { Active = true; Started?.Invoke(); }
     public static void End() { Active = false; Ended?.Invoke(); }
 }
 
@@ -439,36 +611,38 @@ class Stack : Panel
     {
         base.OnLayout(e);
         int y = Padding.Top, w = Width - Padding.Horizontal;
+        var moves = new List<(Control, Rectangle)>();
         foreach (Control c in Controls)
         {
             if (hidden.Contains(c)) continue;
             y += c.Margin.Top;
-            c.SetBounds(Padding.Left + c.Margin.Left, y, Math.Max(1, w - c.Margin.Horizontal), c.Height);
+            moves.Add((c, new Rectangle(Padding.Left + c.Margin.Left, y, Math.Max(1, w - c.Margin.Horizontal), c.Height)));
             y += c.Height + c.Margin.Bottom;
         }
+        Batch.SetBounds(this, moves);
         y += Padding.Bottom;
         if (Height != y && Dock == DockStyle.None) Height = y;
     }
 }
 
-// Scrolls one content control with a thin bar in the theme's colours. The content sets its own height.
+// Scrolls one content control. The thin bar is drawn by the panel itself in its right gutter (not a child
+// control, so nothing extra moves while the window is resized). The content sets its own height.
 sealed class ScrollPanel : Panel
 {
     public const int Gutter = 12;
     public Control Content { get; }
-    readonly Bar bar;
     int offset;
+    bool barHover;
+    int grab = -1;
     public event Action Scrolled;
 
     public ScrollPanel(Control content)
     {
         Content = content;
         BackColor = content.BackColor;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         TabStop = false;
-        bar = new Bar(this) { BackColor = content.BackColor };
         Controls.Add(content);
-        Controls.Add(bar);
         content.SizeChanged += (_, _) => Place();
         Hook(content);
     }
@@ -492,21 +666,22 @@ sealed class ScrollPanel : Panel
     }
 
     bool placing;
+    int lastOffset = -1;
     void Place()
     {
         if (placing) return;
         placing = true;
-        Content.Width = Math.Max(10, Width - Gutter);
+        int w = Math.Max(10, Width - Gutter);
         offset = Math.Clamp(offset, 0, Math.Max(0, Content.Height - Height));
-        Content.Location = new Point(0, -offset);
-        bar.SetBounds(Width - 9, 0, 9, Height);
-        bar.Visible = Content.Height > Height;
-        bar.Invalidate();
+        if (Content.Width != w || Content.Top != -offset) Content.SetBounds(0, -offset, w, Content.Height);
+        Invalidate(BarRect);
         placing = false;
-        Scrolled?.Invoke();
+        // only a real scroll is news (a resize that keeps the offset made listeners repaint everything)
+        if (offset != lastOffset) { lastOffset = offset; Scrolled?.Invoke(); }
     }
 
-    protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); Place(); }
+    protected override void OnLayout(LayoutEventArgs e) { Place(); }
+
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         if (Content.Height > Height)
@@ -517,53 +692,54 @@ sealed class ScrollPanel : Panel
         base.OnMouseWheel(e);
     }
 
-    sealed class Bar : Control
+    // ---- the bar ----
+    Rectangle BarRect => new(Width - 9, 0, 9, Height);
+    bool HasBar => Content.Height > Height;
+
+    (float top, float len) Thumb()
     {
-        readonly ScrollPanel owner;
-        bool hover;
-        int grab = -1;
+        float total = Math.Max(1, Content.Height), len = Math.Max(28, Height * Height / total);
+        float room = Math.Max(1, total - Height);
+        return (offset / room * (Height - len), len);
+    }
 
-        public Bar(ScrollPanel p)
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        bool over = HasBar && BarRect.Contains(e.Location);
+        if (over != barHover) { barHover = over; Invalidate(BarRect); }
+        if (grab >= 0)
         {
-            owner = p;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            SetStyle(ControlStyles.Selectable, false);
-            AccessibleRole = AccessibleRole.ScrollBar;
-        }
-
-        (float top, float len) Thumb()
-        {
-            float total = Math.Max(1, owner.Content.Height), len = Math.Max(28, Height * Height / total);
-            float room = Math.Max(1, total - Height);
-            return (owner.offset / room * (Height - len), len);
-        }
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            var (top, len) = Thumb();
-            if (e.Y >= top && e.Y <= top + len) grab = (int)(e.Y - top);
-            else owner.Offset += (e.Y < top ? -1 : 1) * owner.Height * 9 / 10;
-            Invalidate();
-        }
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            if (grab < 0) return;
             float len = Thumb().len;
-            owner.Offset = (int)((e.Y - grab) / Math.Max(1, Height - len) * (owner.Content.Height - Height));
+            Offset = (int)((e.Y - grab) / Math.Max(1, Height - len) * (Content.Height - Height));
         }
-        protected override void OnMouseUp(MouseEventArgs e) { grab = -1; Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e)
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseLeave(EventArgs e) { if (barHover) { barHover = false; Invalidate(BarRect); } base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (HasBar && BarRect.Contains(e.Location) && e.Button == MouseButtons.Left)
         {
-            var g = e.Graphics;
-            g.Clear(BackColor);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
             var (top, len) = Thumb();
-            float w = hover || grab >= 0 ? 7 : 4;
-            using var path = Theme.Round(new RectangleF(Width - w - 1, top + 1, w, len - 2), w / 2);
-            using var b = new SolidBrush(hover || grab >= 0 ? Theme.AccentHi : Theme.Edge);
-            g.FillPath(b, path);
+            if (e.Y >= top && e.Y <= top + len) { grab = (int)(e.Y - top); Capture = true; }
+            else Offset += (e.Y < top ? -1 : 1) * Height * 9 / 10;
+            Invalidate(BarRect);
         }
+        base.OnMouseDown(e);
+    }
+    protected override void OnMouseUp(MouseEventArgs e) { if (grab >= 0) { grab = -1; Capture = false; Invalidate(BarRect); } base.OnMouseUp(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(BackColor);
+        if (!HasBar) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var (top, len) = Thumb();
+        bool hot = barHover || grab >= 0;
+        float w = hot ? 7 : 4;
+        using var path = Theme.Round(new RectangleF(Width - w - 1, top + 1, w, len - 2), w / 2);
+        using var b = new SolidBrush(hot ? Theme.AccentHi : Theme.Edge);
+        g.FillPath(b, path);
     }
 }
 

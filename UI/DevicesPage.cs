@@ -6,7 +6,7 @@ namespace GlowForge.UI;
 
 // Devices page: one row per device with its live LEDs, an on/off switch and a colour of its own in one click.
 // A row opens for the rest: name, brightness, Identify and (for ARGB headers) how many LEDs are on it.
-sealed class DevicesPage : Panel
+sealed class DevicesPage : DockPanel
 {
     readonly LightEngine eng;
     readonly AppConfig cfg;
@@ -35,16 +35,8 @@ sealed class DevicesPage : Panel
         rescan = new FlatBtn("Rescan", () => { eng.Reconnect(); Rescanned?.Invoke(); }, BtnKind.Quiet, "\uE72C") { Anchor = AnchorStyles.Right, Margin = new Padding(0) };
         rescan.Tip = "Look for devices again";
         rescan.Fit();
-        var head = new TableLayoutPanel { Dock = DockStyle.Top, Height = 40, ColumnCount = 5, BackColor = Theme.Bg, Margin = new Padding(0) };
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        head.Controls.Add(title, 0, 0);
-        head.Controls.Add(count, 1, 0);
-        head.Controls.Add(find, 3, 0);
-        head.Controls.Add(rescan, 4, 0);
+        var head = new HRow { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bg, Margin = new Padding(0), RightFrom = find };
+        head.Controls.AddRange(new Control[] { title, count, find, rescan });
 
         var hint = new Label
         {
@@ -98,7 +90,8 @@ sealed class DevicesPage : Panel
     void Animate()
     {
         var form = FindForm();
-        if (form == null || !form.Visible || form.WindowState == FormWindowState.Minimized) return;
+        // paused while the window edge is dragged: the drag gets the UI thread to itself
+        if (form == null || !form.Visible || form.WindowState == FormWindowState.Minimized || LiveResize.Active) return;
         if (find.On != eng.TestHeaders) find.On = eng.TestHeaders;
         long f = eng.FrameVersion;
         if (f == seenFrame) return;
@@ -153,6 +146,9 @@ sealed class DeviceRow : Panel
     readonly List<Swatch> swatches = new();
     readonly Swatch effect, custom;
     readonly FlatBtn more;
+    // the colour buttons and the chevron sit in one fixed-size holder at the right: resizing the window
+    // moves this one control instead of ten (each moved control costs about 1 ms per step of a drag)
+    readonly Panel tools = new() { Margin = new Padding(0), TabStop = false };
     readonly Field name = new("Name", "Device name") { Width = 220 };
     readonly Slider bright = new() { Minimum = 0, Maximum = 100, AutoSize = false, Width = 220 };
     readonly FlatBtn identify;
@@ -204,7 +200,14 @@ sealed class DeviceRow : Panel
         AddSwatch(custom);
 
         more = new FlatBtn("", () => page.Toggle(Device), BtnKind.Quiet, "\uE70D") { Width = 28, Height = 28, AccessibleName = "More settings", Tip = "Name, brightness, Identify" };
-        Controls.Add(more);
+        tools.Controls.Add(more);
+        tools.Size = new Size(SwatchesW + 16 + more.Width, 28);
+        int sx = 0;
+        foreach (var s in swatches) { s.SetBounds(sx, 2, 24, 24); sx += 30; }
+        more.Location = new Point(SwatchesW + 16, 0);
+        tools.BackColor = BackColor;
+        tools.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) page.Toggle(Device); };   // the gaps act like the row
+        Controls.Add(tools);
 
         // saved as you type, so nothing that re-reads the device (a colour click, a rescan) can drop an unsaved name
         name.Box.TextChanged += (_, _) => SaveName();
@@ -220,11 +223,13 @@ sealed class DeviceRow : Panel
         foreach (Control c in new Control[] { nameLabel, name, bright, identify, leds, ledsLabel }) { c.Visible = false; Controls.Add(c); }
 
         int t = 0;
-        foreach (Control c in new Control[] { on }.Concat(swatches).Concat(new Control[] { more, name, bright, identify, leds })) c.TabIndex = t++;
+        foreach (Control c in new Control[] { on, tools, name, bright, identify, leds }) c.TabIndex = t++;
+        t = 0;
+        foreach (Control c in swatches.Concat<Control>(new[] { more })) c.TabIndex = t++;
         Sync();
     }
 
-    void AddSwatch(Swatch s) { swatches.Add(s); Controls.Add(s); }
+    void AddSwatch(Swatch s) { swatches.Add(s); tools.Controls.Add(s); }
 
     Color? Current => string.IsNullOrEmpty(Device.Layout.Color) ? null : TryColor(Device.Layout.Color);
     static Color? TryColor(string hex) { try { return ColorTranslator.FromHtml(hex); } catch { return null; } }
@@ -288,7 +293,7 @@ sealed class DeviceRow : Panel
             if (expanded == value) return;
             expanded = value;
             Height = HeadH + (value ? Detail : 0);
-            BackColor = value ? Theme.Input : Theme.Panel;   // the swatches and fields clear to their parent's colour
+            BackColor = tools.BackColor = value ? Theme.Input : Theme.Panel;   // the swatches and fields clear to their parent's colour
             bool hdr = DevicesPage.Header(Device) >= 0;
             nameLabel.Visible = name.Visible = bright.Visible = identify.Visible = value;
             leds.Visible = ledsLabel.Visible = value && hdr;
@@ -325,9 +330,7 @@ sealed class DeviceRow : Panel
         if (more == null) return;   // setting Height in the constructor lays out before the controls exist
         int cy = HeadH / 2;
         on.Location = new Point(16, cy - on.Height / 2);
-        more.Location = new Point(Width - 16 - more.Width, cy - more.Height / 2);
-        int x = more.Left - 16 - SwatchesW;
-        foreach (var s in swatches) { s.SetBounds(x, cy - 12, 24, 24); x += 30; }
+        tools.Location = new Point(Width - 16 - tools.Width, cy - tools.Height / 2);
         if (!expanded) return;
         // one line of captions (the slider draws its own), one line of inputs under it
         int y = HeadH + 8, field = y + 18;
@@ -377,6 +380,9 @@ sealed class DeviceRow : Panel
         int perRow = (int)Math.Ceiling(Math.Min(n, fit * rowsOf) / (float)rowsOf);
         int total = perRow * rowsOf;
         float y0 = r.Top + (r.Height - rowsOf * pitch) / 2 + (pitch - dot) / 2;
+        // mid-drag every row repaints at each step: plain dots without the glow keep that cheap
+        bool fast = LiveResize.Active;
+        if (fast) g.SmoothingMode = SmoothingMode.HighSpeed;
         using var b = new SolidBrush(Color.Black);
         using var glow = new SolidBrush(Color.Black);
         for (int k = 0; k < total; k++)
@@ -386,7 +392,7 @@ sealed class DeviceRow : Panel
             var c = Device.Layout.Enabled ? shown[i] : Color.Black;
             float x = r.Left + (k % perRow) * pitch, y = y0 + (k / perRow) * pitch;
             int lum = Math.Max(c.R, Math.Max(c.G, c.B));
-            if (lum > 24)
+            if (lum > 24 && !fast)
             {
                 glow.Color = Color.FromArgb(Math.Min(70, lum / 3), c);
                 g.FillEllipse(glow, x - 2, y - 2, dot + 4, dot + 4);

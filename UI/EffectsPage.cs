@@ -8,7 +8,7 @@ namespace GlowForge.UI;
 
 // Effects page: every effect as a live preview made of LED dots, with search, categories and favourites.
 // Previews render only while the page is on screen, at 15 frames a second, and only the cards in view.
-sealed class EffectsPage : Panel
+sealed class EffectsPage : DockPanel
 {
     readonly AppConfig cfg;
     readonly Func<Profile> active;
@@ -41,16 +41,8 @@ sealed class EffectsPage : Panel
             chip.Click += (_, _) => { category = (string)chip.Tag; Filter(); };
             chips.Controls.Add(chip);
         }
-        var head = new TableLayoutPanel { Dock = DockStyle.Top, Height = 40, ColumnCount = 4, BackColor = Theme.Bg, Margin = new Padding(0) };
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        chips.Anchor = AnchorStyles.Left;
-        search.Anchor = AnchorStyles.Right;
-        head.Controls.Add(title, 0, 0);
-        head.Controls.Add(chips, 1, 0);
-        head.Controls.Add(search, 3, 0);
+        var head = new HRow { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bg, Margin = new Padding(0), RightFrom = search };
+        head.Controls.AddRange(new Control[] { title, chips, search });
         search.Box.TextChanged += (_, _) => Filter();
 
         foreach (var fx in Effects.Catalog)
@@ -71,7 +63,7 @@ sealed class EffectsPage : Panel
 
         undo.Undo += () => { undo.Hide(); Undo?.Invoke(); };
         Controls.Add(scroll);
-        Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Theme.Bg });
+        Controls.Add(new DockPanel { Dock = DockStyle.Top, Height = 8, BackColor = Theme.Bg });
         Controls.Add(undo);
         Controls.Add(hint);
         Controls.Add(head);
@@ -161,7 +153,8 @@ sealed class EffectsPage : Panel
     void Animate()
     {
         var form = FindForm();
-        if (form == null || !form.Visible || form.WindowState == FormWindowState.Minimized) return;
+        // paused while the window edge is dragged: the drag gets the UI thread to itself
+        if (form == null || !form.Visible || form.WindowState == FormWindowState.Minimized || LiveResize.Active) return;
         var view = scroll.View;
         bool motion = Motion.Allowed;
         foreach (var c in cards)

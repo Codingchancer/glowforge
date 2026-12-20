@@ -95,6 +95,7 @@ sealed class SelectionBar : Panel
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
+        if (!picking) { twoLines = false; if (Height != Line) Height = Line; return; }   // tools hidden: nothing to measure
         var size = tools.GetPreferredSize(Size.Empty);
         twoLines = picking && size.Width + 120 > Width;
         int h = twoLines ? Line + 30 : Line;

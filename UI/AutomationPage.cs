@@ -1,10 +1,10 @@
-﻿#pragma warning disable WFO1000
+#pragma warning disable WFO1000
 using GlowForge.Engine;
 
 namespace GlowForge.UI;
 
 // Automation: "when …, then …" rules on the left, the playlist on the right, and a line saying what decides now.
-sealed class AutomationPage : Panel
+sealed class AutomationPage : DockPanel
 {
     readonly AppConfig cfg;
     readonly Func<string, string> sensorName;
@@ -54,13 +54,13 @@ sealed class AutomationPage : Panel
         left.Controls.Add(new Label { Text = "Rules", Font = Theme.Big, Dock = DockStyle.Top, Height = 26 });
 
         // playlist card
-        var side = new Panel { Dock = DockStyle.Right, Width = 320, Padding = new Padding(12, 0, 0, 0), BackColor = Theme.Bg };
+        var side = new DockPanel { Dock = DockStyle.Right, Width = 320, Padding = new Padding(12, 0, 0, 0), BackColor = Theme.Bg };
         var right = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(14, 10, 14, 12) };
         var everyRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, WrapContents = false, BackColor = Theme.Panel };
         everyRow.Controls.Add(new Label { Text = "Next profile every", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
         everyRow.Controls.Add(playMin);
         everyRow.Controls.Add(new Label { Text = "min", AutoSize = true, Margin = new Padding(4, 6, 0, 0) });
-        var listWrap = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Panel, Padding = new Padding(0, 6, 0, 0) };
+        var listWrap = new DockPanel { Dock = DockStyle.Fill, BackColor = Theme.Panel, Padding = new Padding(0, 6, 0, 0) };
         listWrap.Controls.Add(new ScrollPanel(playList) { Dock = DockStyle.Fill });
         right.Controls.Add(listWrap);
         right.Controls.Add(new Label { Text = "Profiles in the playlist", Dock = DockStyle.Top, Height = 24, Tag = "dim" });
@@ -70,7 +70,7 @@ sealed class AutomationPage : Panel
         right.Controls.Add(new Label { Text = "Playlist", Font = Theme.Big, Dock = DockStyle.Top, Height = 26 });
         side.Controls.Add(right);
 
-        var body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(0, 6, 0, 0) };
+        var body = new DockPanel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(0, 6, 0, 0) };
         body.Controls.Add(left);
         body.Controls.Add(side);
         Controls.Add(body);

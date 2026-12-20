@@ -17,14 +17,9 @@ sealed class MainForm : Form, IApiHost
     readonly CheckBox pauseBox = new() { Text = "Pause lighting" };   // state only; the player bar's play button drives it
     readonly Field appsField = new("e.g. cs2, valorant, spotify", "Apps that switch to this profile");
     TextBox appsBox => appsField.Box;
-    // One line under the profile name; per-device rates are in its tooltip so the line never wraps.
-    readonly Label status = new() { Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.TopLeft, Tag = "dim", AutoEllipsis = true };
-    readonly ToolTip statusTip = new();
+    // The player bar: profile name, one status line (per-device rates are in its tooltip so it never wraps), buttons, brightness.
+    PlayerBar player;
     string statusTipText;
-    readonly Label nowLabel = new() { Dock = DockStyle.Top, Height = 24, Font = Theme.Big, AutoEllipsis = true };
-    readonly Label brightLabel = new() { AutoSize = false, Width = 44, Height = 36, TextAlign = ContentAlignment.MiddleLeft, Tag = "dim" };
-    IconButton playBtn;
-    LedStrip ledStrip;
     Control lightingPage;
     enum Page { Lighting, Effects, Devices, Automation, Cooling, Monitoring }
     EffectsPage effectsPage;
@@ -93,6 +88,7 @@ sealed class MainForm : Form, IApiHost
         StartPosition = FormStartPosition.CenterScreen;
 
         view = new CanvasView(eng) { Dock = DockStyle.Fill };
+        BuildPlayer();
         paramPanel = new ParamPanel(eng.Sync) { Dock = DockStyle.Fill };
 
         cooling = new CoolingPanel(fans, cfg) { Dock = DockStyle.Fill, Visible = false };
@@ -118,7 +114,6 @@ sealed class MainForm : Form, IApiHost
         Controls.Add(devicesPage);
         Controls.Add(lightingPage);
         var sidebar = BuildSidebar();
-        var player = BuildPlayer();
         Controls.Add(sidebar);
         Controls.Add(player);
         // Tab goes the way the eye reads: sidebar, the page, then the player bar
@@ -129,7 +124,8 @@ sealed class MainForm : Form, IApiHost
         ShowPage(Page.Lighting);
         PerfProbe.Attach(this);
         ResizeBegin += (_, _) => LiveResize.Begin();
-        ResizeEnd += (_, _) => LiveResize.End();
+        // one full repaint at the end: what was drawn the quick way mid-drag (graphs, LED glow) is drawn properly again
+        ResizeEnd += (_, _) => { LiveResize.End(); Invalidate(true); };
 
         tray = new NotifyIcon { Icon = Icon, Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
         tray.DoubleClick += (_, _) => ShowWindow();
@@ -158,7 +154,7 @@ sealed class MainForm : Form, IApiHost
             if (now == painted) return;
             painted = now;
             if (lightingPage.Visible) view.RefreshFrame();
-            ledStrip.RefreshFrame();
+            player.RefreshFrame();
         };
         slowTimer.Tick += (_, _) => SlowTick();
         saveTimer.Tick += (_, _) => { saveTimer.Stop(); SaveNow(); };
@@ -190,9 +186,7 @@ sealed class MainForm : Form, IApiHost
     Control BuildTop()
     {
         // Profile picker and its actions on the left, Delete set apart, the auto-switch field takes the rest.
-        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Panel, ColumnCount = 10, RowCount = 1, Padding = new Padding(10, 9, 12, 9) };
-        foreach (var w in new[] { -1, -1, -1, -1, -1, -1, -1, -1, -1, 100 })
-            bar.ColumnStyles.Add(w < 0 ? new ColumnStyle(SizeType.AutoSize) : new ColumnStyle(SizeType.Percent, 100));
+        var bar = new HRow { Dock = DockStyle.Fill, BackColor = Theme.Panel, Padding = new Padding(10, 9, 12, 9), Fill = appsField };
         Label L(string t, int left) => new() { Text = t, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(left, 0, 8, 0), ForeColor = Theme.Dim };
         FlatBtn B(string t, string glyph, Action a, string tip, BtnKind k = BtnKind.Quiet) =>
             new(t, a, k, glyph) { Tip = tip, Margin = new Padding(0, 0, 2, 0), Anchor = AnchorStyles.Left };
@@ -204,7 +198,7 @@ sealed class MainForm : Form, IApiHost
         };
         brightBar.ValueChanged += (_, _) =>
         {
-            brightLabel.Text = brightBar.Value + "%";
+            player.BrightText = brightBar.Value + "%";
             if (updatingUi) return;
             cfg.Brightness = brightBar.Value / 100f;
             MarkDirty();
@@ -213,15 +207,13 @@ sealed class MainForm : Form, IApiHost
         {
             eng.Paused = pauseBox.Checked;
             eng.Touch();
-            playBtn.Glyph = pauseBox.Checked ? "\uE768" : "\uE769";
-            playBtn.AccessibleName = pauseBox.Checked ? "Resume lighting" : "Pause lighting";
+            player.Paused = pauseBox.Checked;
         };
         appsBox.TextChanged += (_, _) => { if (updatingUi) return; lock (eng.Sync) eng.Active.Apps = appsBox.Text; MarkDirty(); };
 
         profileBox.Anchor = AnchorStyles.Left;
         profileBox.Margin = new Padding(0, 0, 10, 0);
-        appsField.Dock = DockStyle.Fill;
-        appsField.Margin = new Padding(0);
+        appsField.Margin = new Padding(0);   // the row's Fill: takes the width that's left
         Theme.Tips.SetToolTip(appsBox, "Program names, separated by commas. While one of them is in front, GlowForge switches to this profile and switches back afterwards.");
         var delete = new FlatBtn("Delete", DeleteProfile, BtnKind.Danger, "\uE74D") { Tip = "Delete this profile", Anchor = AnchorStyles.Left, Margin = new Padding(14, 0, 0, 0) };
         bar.Controls.AddRange(new Control[]
@@ -378,14 +370,14 @@ sealed class MainForm : Form, IApiHost
     // Lighting page: profile bar on top, devices card | canvas | layers card.
     Control BuildLightingPage()
     {
-        var page = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(16, 14, 16, 14) };
+        var page = new DockPanel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(16, 14, 16, 14) };
         RoundPanel Card(Control inner, DockStyle dock, int width)
         {
             var c = new RoundPanel { Dock = dock, Width = width, Padding = new Padding(6, 6, 6, 6) };
             c.Controls.Add(inner);
             return c;
         }
-        var stage = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 0, 14, 0) };
+        var stage = new DockPanel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 0, 14, 0) };
         stage.Controls.Add(view);
         stage.Controls.Add(selBar);
         var left = Card(BuildLeft(), DockStyle.Left, 272);
@@ -394,7 +386,7 @@ sealed class MainForm : Form, IApiHost
         page.Controls.Add(stage);
         page.Controls.Add(left);
         page.Controls.Add(right);
-        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 14, BackColor = Theme.Bg, TabStop = false });
+        page.Controls.Add(new DockPanel { Dock = DockStyle.Top, Height = 14, BackColor = Theme.Bg, TabStop = false });
         page.Controls.Add(top);
         top.TabIndex = 0; left.TabIndex = 1; stage.TabIndex = 2; right.TabIndex = 3;
         // narrower side cards on small windows, so the canvas keeps a useful size
@@ -404,7 +396,7 @@ sealed class MainForm : Form, IApiHost
 
     Control BuildSidebar()
     {
-        var side = new Panel { Dock = DockStyle.Left, Width = 76, BackColor = Theme.Side };
+        var side = new DockPanel { Dock = DockStyle.Left, Width = 76, BackColor = Theme.Side };
         var logo = new PictureBox { Dock = DockStyle.Top, Height = 64, SizeMode = PictureBoxSizeMode.CenterImage, Image = Icon.ToBitmap(), BackColor = Theme.Side };
         var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
         var menu = BuildSettingsMenu();
@@ -424,47 +416,14 @@ sealed class MainForm : Form, IApiHost
         return side;
     }
 
-    // Bottom bar on every page: live LED colours, what's playing, play/pause, profile skip, brightness.
-    Control BuildPlayer()
+    // Bottom bar on every page: live LED colours, what's playing, play/pause, profile skip, brightness (one self-drawn control).
+    void BuildPlayer()
     {
-        var bar = new Panel { Dock = DockStyle.Bottom, Height = 82, BackColor = Theme.Side };
-        ledStrip = new LedStrip(eng) { Dock = DockStyle.Top, Height = 3 };
-
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Theme.Side, Padding = new Padding(18, 10, 18, 10) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var now = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Side, Margin = new Padding(0) };
-        now.Controls.Add(status);
-        now.Controls.Add(nowLabel);
-        nowLabel.Cursor = Cursors.Hand;
-        nowLabel.Click += (_, _) => ShowPage(Page.Lighting);
-
-        var controls = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Side, Margin = new Padding(0), Anchor = AnchorStyles.None };
-        var prev = new IconButton("\uE892", "Previous profile") { Margin = new Padding(4, 6, 4, 0) };
-        playBtn = new IconButton("\uE769", "Pause or resume lighting (Ctrl+Alt+L)", 44) { Primary = true, Margin = new Padding(6, 2, 6, 0) };
-        var next = new IconButton("\uE893", "Next profile (Ctrl+Alt+P)") { Margin = new Padding(4, 6, 4, 0) };
-        prev.Click += (_, _) => PrevProfile();
-        playBtn.Click += (_, _) => pauseBox.Checked = !pauseBox.Checked;
-        next.Click += (_, _) => NextProfile();
-        controls.Controls.AddRange(new Control[] { prev, playBtn, next });
-
-        var right = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = Theme.Side, Margin = new Padding(0) };
-        var sun = new Label { Text = "\uE706", Font = new Font(Theme.IconFont, 12f), AutoSize = false, Width = 28, Height = 36, TextAlign = ContentAlignment.MiddleCenter, Tag = "dim" };
-        brightBar.Width = 170; brightBar.Height = 36; brightBar.Margin = new Padding(0);
-        brightBar.AccessibleName = "Brightness";
-        brightBar.Format = v => v + "%";
-        Theme.Tips.SetToolTip(brightBar, "Brightness (Ctrl+Alt+PgUp / PgDn)");
-        right.Controls.AddRange(new Control[] { brightLabel, brightBar, sun });
-
-        grid.Controls.Add(now, 0, 0);
-        grid.Controls.Add(controls, 1, 0);
-        grid.Controls.Add(right, 2, 0);
-        bar.Controls.Add(grid);
-        bar.Controls.Add(ledStrip);
-        return bar;
+        player = new PlayerBar(eng, brightBar) { Dock = DockStyle.Bottom };
+        player.NowClicked += () => ShowPage(Page.Lighting);
+        player.PrevClicked += PrevProfile;
+        player.PlayClicked += () => pauseBox.Checked = !pauseBox.Checked;
+        player.NextClicked += NextProfile;
     }
 
     ContextMenuStrip BuildAddMenu()
@@ -637,7 +596,7 @@ sealed class MainForm : Form, IApiHost
         profileBox.Items.Clear();
         foreach (var p in cfg.Profiles) profileBox.Items.Add(p.Name);
         profileBox.SelectedIndex = cfg.Profiles.IndexOf(eng.Active);
-        nowLabel.Text = eng.Active.Name;
+        player.Title = eng.Active.Name;
         appsBox.Text = eng.Active.Apps;
         updatingUi = false;
     }
@@ -848,7 +807,7 @@ sealed class MainForm : Form, IApiHost
         if (view.PickedCount > 0) eng.Identify(view.Picked.ToDictionary(kv => kv.Key, kv => new HashSet<int>(kv.Value)));
         else if (view.Selected != null) eng.Identify(view.Selected);
         else return;
-        if (eng.Paused) status.Text = "Lighting is paused: resume it to see Identify on your devices.";
+        if (eng.Paused) player.Status = "Lighting is paused: resume it to see Identify on your devices.";
     }
 
     void ShowZoneMenu(LedZone z, Control at, Point p)
@@ -1063,12 +1022,12 @@ sealed class MainForm : Form, IApiHost
 
     void SlowTick()
     {
-        status.Text = eng.Paused ? "Paused. The lights are off until you press play."
+        player.Status = eng.Paused ? "Paused. The lights are off until you press play."
             : $"{(eng.Idle ? "Colours not changing" : $"{eng.Fps:0} FPS")} · {eng.Status}{(autoSwitched ? " · " + autoWhy : "")}{(float.IsNaN(eng.BrightnessOverride) ? "" : eng.BrightnessOverride == 0 ? " · lights off by a rule" : $" · brightness {eng.BrightnessOverride * 100:0}% by a rule")}";
-        if (eng.TestHeaders) status.Text = eng.TestInfo + "    Untick Settings > Test ARGB headers to stop.";
+        if (eng.TestHeaders) player.Status = eng.TestInfo + "    Untick Settings > Test ARGB headers to stop.";
         if (slowTicks % 8 == 0) usage.Update();
-        var tip = (eng.Paused ? "" : eng.TestHeaders ? status.Text : eng.LedReport) + "\nGlowForge uses " + usage.Text;
-        if (tip != statusTipText) { statusTipText = tip; statusTip.SetToolTip(status, tip); }
+        var tip = (eng.Paused ? "" : eng.TestHeaders ? player.Status : eng.LedReport) + "\nGlowForge uses " + usage.Text;
+        if (tip != statusTipText) { statusTipText = tip; player.StatusTip = tip; }
 
         if (eng.NeedsKeys && !KeyHook.Installed) KeyHook.Install();
         else if (!eng.NeedsKeys && KeyHook.Installed) KeyHook.Uninstall();
@@ -1094,10 +1053,10 @@ sealed class MainForm : Form, IApiHost
         if (!(float.IsNaN(b) && float.IsNaN(eng.BrightnessOverride)) && b != eng.BrightnessOverride) { eng.BrightnessOverride = b; eng.Touch(); }
         // the player bar shows the brightness that's really used; the slider keeps the user's own
         string bl = float.IsNaN(b) ? brightBar.Value + "%" : $"{b * 100:0}%*";
-        if (brightLabel.Text != bl)
+        if (player.BrightText != bl)
         {
-            brightLabel.Text = bl;
-            Theme.Tips.SetToolTip(brightLabel, float.IsNaN(b) ? null : $"A rule sets the brightness to {b * 100:0}% right now (when {r.BrightnessRule.WhenText(cooling.SensorName)}). The slider is your own setting, used again when the rule lets go.");
+            player.BrightText = bl;
+            player.BrightTip = (float.IsNaN(b) ? null : $"A rule sets the brightness to {b * 100:0}% right now (when {r.BrightnessRule.WhenText(cooling.SensorName)}). The slider is your own setting, used again when the rule lets go.");
         }
 
         Profile want = null;
@@ -1213,7 +1172,7 @@ sealed class MainForm : Form, IApiHost
     void SaveNow()
     {
         try { lock (eng.Sync) cfg.Save(); }
-        catch (Exception ex) { status.Text = "  Could not save settings: " + ex.Message; }
+        catch (Exception ex) { player.Status = "  Could not save settings: " + ex.Message; }
     }
 
     // ---------------- startup / tray / hotkeys ----------------
@@ -1266,6 +1225,9 @@ sealed class MainForm : Form, IApiHost
         RegisterHotKey(Handle, 3, 0x3, (uint)Keys.PageUp);
         RegisterHotKey(Handle, 4, 0x3, (uint)Keys.PageDown);
     }
+
+    // the page, the sidebar and the player bar move together on a resize (see BatchDock)
+    public override System.Windows.Forms.Layout.LayoutEngine LayoutEngine => BatchDock.Instance;
 
     protected override void WndProc(ref Message m)
     {

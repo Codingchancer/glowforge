@@ -4,7 +4,7 @@ using GlowForge.Engine;
 namespace GlowForge.UI;
 
 // Editors for an effect's settings, in a themed scroller so the last one is never cut off.
-sealed class ParamPanel : Panel
+sealed class ParamPanel : DockPanel
 {
     readonly object sync;
     readonly Stack stack = new() { Padding = new Padding(0, 2, 2, 8) };
@@ -43,10 +43,10 @@ sealed class ParamPanel : Panel
     Control GameHint()
     {
         bool ready = GameInput.GamesSetUp;
-        var box = new Panel { Height = ready ? 64 : 82, Margin = Gap, BackColor = Theme.Panel };
+        var box = new DockPanel { Height = ready ? 64 : 82, Margin = Gap, BackColor = Theme.Panel };
         var btn = new FlatBtn(ready ? "Set up games again" : "Set up CS2 and Dota 2", () => SetUpGames?.Invoke(), ready ? BtnKind.Normal : BtnKind.Primary, "\uE7FC") { Dock = DockStyle.Bottom };
         btn.Fit();
-        var row = new Panel { Dock = DockStyle.Bottom, Height = 30, BackColor = Theme.Panel };
+        var row = new DockPanel { Dock = DockStyle.Bottom, Height = 30, BackColor = Theme.Panel };
         btn.Dock = DockStyle.Left;
         row.Controls.Add(btn);
         box.Controls.Add(new Label
