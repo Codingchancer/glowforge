@@ -288,7 +288,11 @@ sealed class MainForm : Form
         }
         fps.DropDownOpening += (_, _) => { foreach (ToolStripMenuItem i in fps.DropDownItems) i.Checked = (int)i.Tag == cfg.Fps; };
         var startup = new ToolStripMenuItem("Start with Windows") { CheckOnClick = true };
-        startup.Click += (_, _) => SetStartup(startup.Checked);
+        startup.Click += (_, _) =>
+        {
+            var msg = Startup.Set(startup.Checked);
+            if (msg != null) MessageBox.Show(this, msg, "GlowForge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
         var minimized = new ToolStripMenuItem("Start minimized to tray") { CheckOnClick = true };
         minimized.Click += (_, _) => { cfg.StartMinimized = minimized.Checked; MarkDirty(); };
         var address = new ToolStripMenuItem("OpenRGB address…");
@@ -325,7 +329,7 @@ sealed class MainForm : Form
         folder.Click += (_, _) => Process.Start("explorer.exe", AppContext.BaseDirectory);
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
         m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, test, useOrgb, address, folder, new ToolStripSeparator(), keys });
-        m.Opening += (_, _) => { startup.Checked = IsStartup(); minimized.Checked = cfg.StartMinimized; };
+        m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }
 
@@ -648,21 +652,6 @@ sealed class MainForm : Form
     }
 
     // ---------------- startup / tray / hotkeys ----------------
-
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-
-    static bool IsStartup()
-    {
-        using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-        return k?.GetValue("GlowForge") != null;
-    }
-
-    static void SetStartup(bool on)
-    {
-        using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (on) k.SetValue("GlowForge", $"\"{Environment.ProcessPath}\" --minimized");
-        else k.DeleteValue("GlowForge", false);
-    }
 
     protected override void SetVisibleCore(bool value)
     {
