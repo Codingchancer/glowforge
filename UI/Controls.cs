@@ -29,6 +29,29 @@ class RoundPanel : Panel
     }
 }
 
+// CheckedListBox without the Windows-blue selection: the selected row gets the Raised fill and a
+// thin accent outline. CheckedListBox is owner-drawn inside,
+// so the row is drawn by base with the Selected bit cleared and our colours.
+sealed class ThemedCheckedList : CheckedListBox
+{
+    public ThemedCheckedList() { BorderStyle = BorderStyle.None; }
+
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        bool sel = (e.State & DrawItemState.Selected) != 0;
+        var state = e.State & ~(DrawItemState.Selected | DrawItemState.Focus);
+        var args = new DrawItemEventArgs(e.Graphics, Font, e.Bounds, e.Index, state, Theme.Text, sel ? Theme.Hover : BackColor);
+        base.OnDrawItem(args);
+        if (sel)
+        {
+            using var p = new Pen(Theme.Accent);
+            e.Graphics.DrawRectangle(p, e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
+        }
+    }
+
+    protected override void OnSelectedIndexChanged(EventArgs e) { Invalidate(); base.OnSelectedIndexChanged(e); }
+}
+
 // Sidebar entry: icon glyph above a small label, accent bar when selected.
 sealed class NavButton : Control
 {

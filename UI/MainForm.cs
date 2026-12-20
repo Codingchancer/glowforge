@@ -21,11 +21,11 @@ sealed class MainForm : Form
     LedStrip ledStrip;
     Control lightingPage;
     NavButton navLighting, navCooling;
-    readonly CheckedListBox deviceList = new() { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
+    readonly ThemedCheckedList deviceList = new() { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
     readonly Label devName = new() { AutoSize = false, Height = 36, Dock = DockStyle.Fill, Tag = "dim" };
     readonly ComboBox shapeBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     readonly Slider devBright = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
-    readonly CheckedListBox layerList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    readonly ThemedCheckedList layerList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     readonly Slider opacityBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Height = 26, Dock = DockStyle.Fill };
     readonly ComboBox blendBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
     readonly ParamPanel paramPanel;
