@@ -5,7 +5,8 @@ GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan 
 This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1. Read all of it before you change anything.
 
 **Where things stand right now:**
-- Phase 0, Phase 1 and **Phase 2 (cooling, `bf7a6d8`)** are done and committed. Next is **Phase 3, automation** (section 8).
+- Phase 0, Phase 1, **Phase 2 (cooling, `bf7a6d8`)** and **Phase 3 (automation, `986bc18`)** are done and committed. Next is **Phase 4, inputs** (section 8).
+- The user asked (20 Dec 2026) to go through all phases in one run until the 5-hour usage reached 98%, without asking them anything while they were away.
 - **Phase 2 still needs `tools/fantest.ps1` run as admin** (one UAC prompt, the user was away) and a real calibration run on the fans. Both need admin, so the user has to approve the prompt.
 - UI Design Review is enabled on the account, but it was enabled mid-session, so its command didn't load there. Its skill files are on disk under `%LOCALAPPDATA%\Claude-Data\…\rpm\…\plugin_01FHqM1TTEjJH1AWW2LfSrkT\skills\ui-review\SKILL.md`; Phase 2 followed that file by hand. In a new session `/3d633e8a-5eb0-4e7e-a7cc-826df3151b9c:review` should work.
 - GlowForge is running the latest build **without admin**. It gets admin from the startup task at the next logon; until then fan control is off and the BIOS has the fans.
@@ -291,7 +292,7 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
   - Per-device colour in 2 clicks. **Done** (Devices page).
   - The review leftovers from section 7. **Done** (`d9e8159`).
 - **Phase 2, cooling: done** (`bf7a6d8`, see section 5). Left: fantest as admin, calibration on the real fans, RPM mode and avoid-points.
-- **Phase 3, automation:** rules (trigger → action), power and idle rules, playlists.
+- **Phase 3, automation: done** (`986bc18`). `Engine/Automation.cs` (rules: app in front/running, full-screen, away, locked, time+days, battery, temperature → profile / brightness / lights off; first match per action wins; holds while true), `UI/AutomationPage.cs` (page + `RuleEditor`), `AppConfig.Rules`/`Playlist`, `LightEngine.BrightnessOverride`. `MainForm.Automate()` runs once a second: rules → per-profile app list → playlist → manual pick. Checked with test rules in a scratch copy (brightness rule on, "on now", 40%* in the player bar).
 - **Phase 4, inputs:**
   - Windows.Graphics.Capture for the screen.
   - Beat detection.
