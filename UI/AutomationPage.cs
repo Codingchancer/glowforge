@@ -110,6 +110,7 @@ sealed class AutomationPage : Panel
         string s;
         if (last?.ProfileRule is { } p) s = $"Right now the rule \u201Cwhen {p.WhenText(sensorName)}\u201D picks the profile";
         else if (cfg.Playlist.Enabled && cfg.Playlist.Profiles.Count >= 2) s = "Right now the playlist picks the profile";
+        else if (cfg.Playlist.Enabled) s = "The playlist waits for at least two profiles to be ticked. Right now you pick the profile";
         else s = "Right now you pick the profile";
         if (last?.BrightnessRule is { } b) s += b.Action == "Off" ? ", and a rule has turned the lights off." : $", and a rule sets the brightness to {b.Brightness:0}%.";
         else s += ".";
@@ -161,6 +162,7 @@ sealed class AutomationPage : Panel
                     if (c.Checked) cfg.Playlist.Profiles = cfg.Profiles.Select(x => x.Name).Where(n => n == name || cfg.Playlist.Profiles.Contains(n)).ToList();
                 }
                 Changed?.Invoke();
+                ShowNow();
             };
             playList.Controls.Add(c);
         }
@@ -171,7 +173,7 @@ sealed class AutomationPage : Panel
     void AddRule()
     {
         var r = new AutoRule { Profile = cfg.Profiles.FirstOrDefault()?.Name ?? "" };
-        if (!RuleEditor.Edit(FindForm(), r, cfg, sensorName, temps())) return;
+        if (!RuleEditor.Edit(FindForm(), r, cfg, sensorName, temps(), isNew: true)) return;
         lock (cfg) cfg.Rules.Add(r);
         Changed?.Invoke();
         Fill();
@@ -242,11 +244,11 @@ sealed class RuleEditor : Form
     List<string> sensorKeys;
     static readonly string[] DayNames = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
 
-    RuleEditor(AutoRule rule, AppConfig config, Func<string, string> sensorName, TempReading[] temps)
+    RuleEditor(AutoRule rule, AppConfig config, Func<string, string> sensorName, TempReading[] temps, bool isNew)
     {
         r = rule;
         cfg = config;
-        Text = "Rule";
+        Text = isNew ? "New rule" : "Edit rule";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = MaximizeBox = ShowInTaskbar = false;
@@ -298,7 +300,7 @@ sealed class RuleEditor : Form
         thenParts["Off"] = Array.Empty<Control>();
 
         col.Controls.Add(error);
-        var ok = new FlatBtn("Save", null, BtnKind.Primary) { Width = 84 };
+        var ok = new FlatBtn(isNew ? "Add rule" : "Save", null, BtnKind.Primary) { Width = 84 };
         var cancel = new FlatBtn("Cancel") { DialogResult = DialogResult.Cancel, Width = 84 };
         ok.Click += (_, _) => { if (Commit()) DialogResult = DialogResult.OK; };
         var btns = Line(ok, cancel);
@@ -336,15 +338,27 @@ sealed class RuleEditor : Form
         error.Text = "";
     }
 
+    // Shows the message right under the field it's about and puts the cursor there.
+    bool Fail(Control field, string message)
+    {
+        error.Text = message;
+        var col = error.Parent;
+        var anchor = field.Parent == col ? field : field.Parent;
+        col.Controls.SetChildIndex(error, col.Controls.GetChildIndex(anchor) + 1);
+        (field is Field f ? f.Box : field).Focus();
+        return false;
+    }
+
     bool Commit()
     {
         string trig = AutoRule.Triggers[Math.Max(0, when.SelectedIndex)], act = AutoRule.Actions[Math.Max(0, then.SelectedIndex)];
         static bool Time(string s) => TimeSpan.TryParseExact(s.Trim(), "h\\:mm", System.Globalization.CultureInfo.InvariantCulture, out _);
-        if (trig == "App" && apps.Box.Text.Trim().Length == 0) { error.Text = "Type at least one program name."; return false; }
-        if (trig == "Time" && !(Time(from.Box.Text) && Time(to.Box.Text))) { error.Text = "Write the times as hours:minutes, like 22:00."; return false; }
-        if (trig == "Time" && from.Box.Text.Trim() == to.Box.Text.Trim()) { error.Text = "The start and end time are the same."; return false; }
-        if (trig == "Temp" && sensor.SelectedIndex < 0) { error.Text = "Pick a temperature."; return false; }
-        if (act == "Profile" && profile.SelectedIndex < 0) { error.Text = "Pick a profile."; return false; }
+        if (trig == "App" && apps.Box.Text.Trim().Length == 0) return Fail(apps, "Type at least one program name.");
+        if (trig == "Time" && !Time(from.Box.Text)) return Fail(from, "Write the times as hours:minutes, like 22:00.");
+        if (trig == "Time" && !Time(to.Box.Text)) return Fail(to, "Write the times as hours:minutes, like 07:00.");
+        if (trig == "Time" && from.Box.Text.Trim() == to.Box.Text.Trim()) return Fail(to, "The start and end time are the same.");
+        if (trig == "Temp" && sensor.SelectedIndex < 0) return Fail(sensor, "Pick a temperature.");
+        if (act == "Profile" && profile.SelectedIndex < 0) return Fail(profile, "Pick a profile.");
         r.Trigger = trig;
         r.Action = act;
         r.Apps = apps.Box.Text.Trim();
@@ -360,9 +374,9 @@ sealed class RuleEditor : Form
         return true;
     }
 
-    public static bool Edit(IWin32Window owner, AutoRule rule, AppConfig cfg, Func<string, string> sensorName, TempReading[] temps)
+    public static bool Edit(IWin32Window owner, AutoRule rule, AppConfig cfg, Func<string, string> sensorName, TempReading[] temps, bool isNew = false)
     {
-        using var f = new RuleEditor(rule, cfg, sensorName, temps);
+        using var f = new RuleEditor(rule, cfg, sensorName, temps, isNew);
         return f.ShowDialog(owner) == DialogResult.OK;
     }
 }
