@@ -1,4 +1,4 @@
-#pragma warning disable WFO1000
+﻿#pragma warning disable WFO1000
 using GlowForge.Engine;
 
 namespace GlowForge.UI;
@@ -15,20 +15,20 @@ sealed class CurveEditor : Form
     readonly Picker sensor = new("Temperature from") { Width = 360 };
     readonly Field pointsField = new(name: "Curve points") { Width = 360 };
     readonly CoolingPanel.CurveGraph graph = new() { Width = 360, Height = 120 };
-    readonly NumericUpDown hystUp = N(0, 20, 1), hystDown = N(0, 20, 1), response = N(0, 60, 1);
+    readonly NumBox hystUp = N(0, 20, 1), hystDown = N(0, 20, 1), response = N(0, 60, 1);
     readonly Check ends = new("React at once below the first and above the last point") { Width = 360 };
-    readonly NumericUpDown minT = N(0, 110), maxT = N(0, 110), minS = N(0, 100), maxS = N(0, 100);
-    readonly NumericUpDown idleT = N(0, 110), loadT = N(0, 110), idleS = N(0, 100), loadS = N(0, 100);
-    readonly NumericUpDown flat = N(0, 100);
+    readonly NumBox minT = N(0, 110), maxT = N(0, 110), minS = N(0, 100), maxS = N(0, 100);
+    readonly NumBox idleT = N(0, 110), loadT = N(0, 110), idleS = N(0, 100), loadS = N(0, 100);
+    readonly NumBox flat = N(0, 100);
     readonly Picker fn = new("Mix function") { Width = 360 };
     readonly FlowLayoutPanel inputs = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(0), BackColor = Theme.Panel };
     readonly Picker syncFan = new("Fan to follow") { Width = 360 };
-    readonly NumericUpDown offset = N(-100, 100);
+    readonly NumBox offset = N(-100, 100);
     readonly Label error = new() { AutoSize = false, Width = 360, Height = 20, Tag = "accent", UseMnemonic = false };
     readonly Dictionary<string, Control[]> byKind = new();
     List<string> sensorKeys = new(), fanIds = new(), curveIds = new();
 
-    static NumericUpDown N(decimal min, decimal max, int decimals = 0) =>
+    static NumBox N(decimal min, decimal max, int decimals = 0) =>
         new() { Minimum = min, Maximum = max, Width = 64, DecimalPlaces = decimals, Increment = decimals > 0 ? 0.5m : 1, Margin = new Padding(0, 2, 6, 0) };
 
     static readonly string[] Explain =
@@ -78,9 +78,9 @@ sealed class CurveEditor : Form
         var pointsL = L("Points (°C:% , …)");
         var hystRow = Line(T("Wait for"), hystUp, T("°C up,"), hystDown, T("°C down"));
         var respRow = Line(T("and"), response, T("s before following"));
-        Theme.Tips.SetToolTip(hystUp, "How far the temperature must rise before the speed goes up.");
-        Theme.Tips.SetToolTip(hystDown, "How far the temperature must fall before the speed goes down.");
-        Theme.Tips.SetToolTip(response, "How long the change must last. Filters out short spikes.");
+        Theme.Tips.SetToolTip(hystUp, "How far the temperature must rise before the speed goes up."); Theme.Tips.SetToolTip(hystUp.Box, "How far the temperature must rise before the speed goes up.");
+        Theme.Tips.SetToolTip(hystDown, "How far the temperature must fall before the speed goes down."); Theme.Tips.SetToolTip(hystDown.Box, "How far the temperature must fall before the speed goes down.");
+        Theme.Tips.SetToolTip(response, "How long the change must last. Filters out short spikes."); Theme.Tips.SetToolTip(response.Box, "How long the change must last. Filters out short spikes.");
         var linRow1 = Line(minS, T("% at"), minT, T("°C"));
         var linRow2 = Line(maxS, T("% at"), maxT, T("°C"));
         var trgRow1 = Line(T("Idle:"), idleS, T("% until"), loadT, T("°C"));

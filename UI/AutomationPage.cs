@@ -1,4 +1,4 @@
-#pragma warning disable WFO1000
+﻿#pragma warning disable WFO1000
 using GlowForge.Engine;
 
 namespace GlowForge.UI;
@@ -12,7 +12,7 @@ sealed class AutomationPage : Panel
     readonly RowList rules = new(52, "Rules") { Empty = "No rules yet. A rule changes the lights while something is true, like dimming them at night or turning them off when you're away." };
     readonly Label now = new() { AutoSize = false, Dock = DockStyle.Top, Height = 40, Tag = "dim", UseMnemonic = false };
     readonly Check playOn = new("Cycle through profiles") { Dock = DockStyle.Top, Height = 30 };
-    readonly NumericUpDown playMin = new() { Minimum = 1, Maximum = 240, Width = 60 };
+    readonly NumBox playMin = new() { Minimum = 1, Maximum = 240, Width = 60 };
     readonly FlowLayoutPanel playList = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Panel };
     readonly FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 36, WrapContents = false, BackColor = Theme.Panel, Padding = new Padding(0, 6, 0, 0) };
     AutoResult last;
@@ -231,14 +231,14 @@ sealed class RuleEditor : Form
     readonly Picker when = new("When") { Width = 360 }, then = new("Then") { Width = 360 };
     readonly Field apps = new("e.g. cs2, eldenring", "Apps") { Width = 360 };
     readonly Picker appMode = new("App must be") { Width = 360 };
-    readonly NumericUpDown minutes = new() { Minimum = 1, Maximum = 240, Width = 64 };
+    readonly NumBox minutes = new() { Minimum = 1, Maximum = 240, Width = 64 };
     readonly Field from = new(name: "From") { Width = 70 }, to = new(name: "To") { Width = 70 };
     readonly FlowLayoutPanel days = new() { AutoSize = true, WrapContents = false, BackColor = Theme.Panel, Margin = new Padding(0, 4, 0, 0) };
     readonly Picker power = new("Power") { Width = 360 };
     readonly Picker sensor = new("Temperature") { Width = 360 };
-    readonly NumericUpDown above = new() { Minimum = 20, Maximum = 110, Width = 64 };
+    readonly NumBox above = new() { Minimum = 20, Maximum = 110, Width = 64 };
     readonly Picker profile = new("Profile") { Width = 360 };
-    readonly NumericUpDown bright = new() { Minimum = 0, Maximum = 100, Width = 64 };
+    readonly NumBox bright = new() { Minimum = 0, Maximum = 100, Width = 64 };
     readonly Label error = new() { AutoSize = false, Width = 360, Height = 20, Tag = "accent", UseMnemonic = false };
     readonly Dictionary<string, Control[]> whenParts = new(), thenParts = new();
     List<string> sensorKeys;

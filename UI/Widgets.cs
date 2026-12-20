@@ -285,6 +285,125 @@ sealed class Field : Control
     }
 }
 
+// A number in the same rounded box as Field, with up/down chevrons on the right. Drop-in for the
+// NumericUpDown members the app uses: Minimum, Maximum, Value, DecimalPlaces, Increment, ValueChanged.
+// Typing is applied on Enter or when the box loses focus; arrow keys, the chevrons and (while focused) the wheel step it.
+sealed class NumBox : Control
+{
+    public readonly TextBox Box = new() { BorderStyle = BorderStyle.None, BackColor = Theme.Input, ForeColor = Theme.Text };
+    decimal min, max = 100, val;
+    int dec;
+    int hot;            // chevron under the mouse: 1 up, -1 down, 0 none
+    readonly System.Windows.Forms.Timer repeat = new();
+    int held;
+    const int Arrows = 18;
+    public decimal Increment { get; set; } = 1;
+    public event EventHandler ValueChanged;
+
+    public NumBox()
+    {
+        Height = 26;
+        Width = 60;
+        TabStop = false;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Box.GotFocus += (_, _) => Invalidate();
+        Box.LostFocus += (_, _) => { Commit(); Invalidate(); };
+        Box.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Up) { Commit(); Step(1); e.Handled = e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Down) { Commit(); Step(-1); e.Handled = e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Enter) { Commit(); Box.SelectAll(); e.Handled = e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Escape) { ShowValue(); Box.SelectAll(); e.Handled = e.SuppressKeyPress = true; }
+        };
+        Box.MouseWheel += (_, e) =>
+        {
+            if (!Box.Focused) return;
+            Commit();
+            Step(Math.Sign(e.Delta));
+            if (e is HandledMouseEventArgs h) h.Handled = true;
+        };
+        repeat.Tick += (_, _) => { repeat.Interval = 60; Step(held); };
+        Controls.Add(Box);
+        ShowValue();
+    }
+
+    public decimal Minimum { get => min; set { min = value; if (max < min) max = min; Value = val; } }
+    public decimal Maximum { get => max; set { max = value; if (min > max) min = max; Value = val; } }
+    public int DecimalPlaces { get => dec; set { dec = Math.Clamp(value, 0, 6); Value = val; ShowValue(); } }
+    public decimal Value
+    {
+        get => val;
+        set
+        {
+            var v = Math.Round(Math.Clamp(value, min, max), dec);
+            bool changed = v != val;
+            val = v;
+            ShowValue();
+            if (changed) ValueChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    void ShowValue() => Box.Text = val.ToString("F" + dec, System.Globalization.CultureInfo.CurrentCulture);
+
+    void Commit()
+    {
+        var t = Box.Text.Trim().TrimEnd('%');
+        if (decimal.TryParse(t, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.CurrentCulture, out var v)
+            || decimal.TryParse(t, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out v))
+            Value = v;
+        else ShowValue();
+    }
+
+    void Step(int dir) { if (dir != 0 && Enabled) Value = val + dir * Increment; }
+
+    int ArrowAt(Point p) => p.X < Width - Arrows - 2 ? 0 : p.Y < Height / 2 ? 1 : -1;
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        int a = ArrowAt(e.Location);
+        Box.Focus();
+        if (a == 0 || e.Button != MouseButtons.Left) return;
+        Commit();
+        held = a;
+        Step(a);
+        repeat.Interval = 400;
+        repeat.Start();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); repeat.Stop(); held = 0; }
+    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int a = ArrowAt(e.Location); if (a != hot) { hot = a; Invalidate(); } }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); repeat.Stop(); held = 0; if (hot != 0) { hot = 0; Invalidate(); } }
+    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Box.Enabled = Enabled; Box.ForeColor = Enabled ? Theme.Text : Theme.Off; Invalidate(); }
+    protected override void Dispose(bool disposing) { if (disposing) repeat.Dispose(); base.Dispose(disposing); }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        Box.SetBounds(8, (Height - Box.Height) / 2, Math.Max(10, Width - 8 - Arrows - 4), Box.Height);
+        base.OnLayout(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Panel);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var path = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 6);
+        using var b = new SolidBrush(Theme.Input);
+        g.FillPath(b, path);
+        using var edge = new Pen(Box.Focused ? Theme.AccentHi : Theme.Edge, Box.Focused ? 1.6f : 1);
+        g.DrawPath(edge, path);
+        int x = Width - Arrows - 2, half = Height / 2;
+        var up = new Rectangle(x, 1, Arrows, half - 1);
+        var down = new Rectangle(x, half, Arrows, Height - half - 1);
+        Color Ink(int a) => !Enabled ? Theme.Off : hot == a ? Theme.Text : Theme.Dim;
+        const TextFormatFlags f = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
+        TextRenderer.DrawText(g, "\uE70E", Theme.IconTiny, up, Ink(1), f);     // chevron up
+        TextRenderer.DrawText(g, "\uE70D", Theme.IconTiny, down, Ink(-1), f);  // chevron down
+    }
+}
+
 // Children one below the other, full width, in the order they were added; as tall as its contents.
 class Stack : Panel
 {

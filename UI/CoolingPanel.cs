@@ -46,6 +46,16 @@ sealed class CoolingPanel : Panel
 
         cards.Layout += (_, _) =>
         {
+            // as many 330 px columns as fit, then stretch them so no empty strip is left before the curves
+            var list = cards.Controls.OfType<Card>().ToList();
+            if (list.Count > 0)
+            {
+                const int minW = 330, gap = 12;
+                int avail = cards.ClientSize.Width - cards.Padding.Horizontal;
+                int cols = Math.Clamp((avail + gap) / (minW + gap), 1, list.Count);
+                int w = Math.Clamp(avail / cols - gap - 1, minW, 480);
+                foreach (var c in list) c.SetWidth(w);
+            }
             int h = cards.GetPreferredSize(new Size(cards.Width, 0)).Height;
             if (cards.Height != h) cards.Height = h;
         };
@@ -262,7 +272,7 @@ sealed class CoolingPanel : Panel
         Changed?.Invoke();
     }
 
-    static NumericUpDown Num(decimal min, decimal max, int width = 60, int decimals = 0) =>
+    static NumBox Num(decimal min, decimal max, int width = 60, int decimals = 0) =>
         new() { Minimum = min, Maximum = max, Width = width, DecimalPlaces = decimals, Margin = new Padding(0, 2, 4, 0) };
 
     sealed class Card : RoundPanel
@@ -282,8 +292,8 @@ sealed class CoolingPanel : Panel
         TextBox points => pointsField.Box;
         readonly CurveGraph graph = new() { Width = 300, Height = 110 };
         readonly Picker shared = new("Shared curve") { Width = 298 };
-        readonly NumericUpDown min = Num((decimal)FanService.HardMin, 100);
-        readonly NumericUpDown up = Num(0, 100), down = Num(0, 100);
+        readonly NumBox min = Num((decimal)FanService.HardMin, 100);
+        readonly NumBox up = Num(0, 100), down = Num(0, 100);
         readonly FlatBtn spin = new("Spin test", glyph: "\uE9CA");
         readonly FlatBtn calBtn = new("Calibrate", glyph: "\uE9E9");
         readonly Label calText = new() { AutoSize = false, Width = 300, Height = 34, Tag = "dim", UseMnemonic = false };
@@ -354,8 +364,8 @@ sealed class CoolingPanel : Panel
             rampRow.Controls.Add(new Label { Text = "%/s   slow down", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
             rampRow.Controls.Add(down);
             rampRow.Controls.Add(new Label { Text = "%/s", AutoSize = true, Margin = new Padding(0, 6, 0, 0) });
-            Theme.Tips.SetToolTip(up, "Most the speed may rise per second. 0 = at once.");
-            Theme.Tips.SetToolTip(down, "Most the speed may fall per second. 0 = at once.");
+            Theme.Tips.SetToolTip(up, "Most the speed may rise per second. 0 = at once."); Theme.Tips.SetToolTip(up.Box, "Most the speed may rise per second. 0 = at once.");
+            Theme.Tips.SetToolTip(down, "Most the speed may fall per second. 0 = at once."); Theme.Tips.SetToolTip(down.Box, "Most the speed may fall per second. 0 = at once.");
             col.Controls.Add(rampRow);
 
             var calRow = Row();
@@ -370,7 +380,12 @@ sealed class CoolingPanel : Panel
             Controls.Add(col);
 
             Reload();
-            label.TextChanged += (_, _) => { if (!loading) owner.Edit(Header.Id, s => s.Label = label.Text.Trim()); };
+            label.TextChanged += (_, _) =>
+            {
+                ShowHwName();
+                if (!loading) owner.Edit(Header.Id, s => s.Label = label.Text.Trim());
+            };
+            ShowHwName();
             mode.SelectedIndexChanged += (_, _) =>
             {
                 if (loading) return;
@@ -427,6 +442,22 @@ sealed class CoolingPanel : Panel
                        + (cpu ? "\n\nThis is a CPU fan: it will stand still for a few seconds. Do it while the PC is idle." : "");
             if (!Dialog.Okay(FindForm(), $"Calibrate {owner.FanName(Header.Id)}", msg, "Calibrate")) return;
             fans.StartCalibration(Header);
+        }
+
+        // The name box shows the header's name as its placeholder; once the user names the fan,
+        // the header's name moves beside the box so they still see where it's plugged in.
+        void ShowHwName() => hwName.Visible = label.Text.Trim().Length > 0;
+
+        // Cards share the row's width evenly (CoolingPanel works out how wide); the full-width parts follow.
+        int assigned;
+        public void SetWidth(int w)
+        {
+            if (w == assigned) return;
+            assigned = w;
+            int inner = w - Padding.Horizontal;
+            foreach (var c in new Control[] { readout, note, fixedLabel, fixedBar, graph, calText, calChart }) c.Width = inner;
+            foreach (var c in new Control[] { sensor, pointsField, shared }) c.Width = inner - 2;
+            Width = w;
         }
 
         public void Reload()
