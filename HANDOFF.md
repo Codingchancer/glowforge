@@ -5,7 +5,8 @@ GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan 
 This file is the complete state as of **20 Dec 2026**, after Phase 0 and Phase 1. Read all of it before you change anything.
 
 **Where things stand right now:**
-- Phase 0–3 are done. **Phase 4 (inputs)** is done; **Phase 5 (connect)** has the API, MCP and WLED done (section 8). Next: the rest of Phase 5/6.
+- Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED and the OpenRGB SDK server are done. Phase 6 (ship): settings safety and a portable release zip are done (section 8). Next: effect files, an installer, E1.31/Hue, Chroma via RazerSdkReader.
+- The running copy is the real build in `bin\Release\…` (started without admin on 20 Dec 2026, settings migrated to v2 with a backup in `backups\`).
 - The user asked (20 Dec 2026) to go through all phases in one run until the 5-hour usage reached 98%, without asking them anything while they were away.
 - **Phase 2 still needs `tools/fantest.ps1` run as admin** (one UAC prompt, the user was away) and a real calibration run on the fans. Both need admin, so the user has to approve the prompt.
 - UI Design Review is enabled on the account, but it was enabled mid-session, so its command didn't load there. Its skill files are on disk under `%LOCALAPPDATA%\Claude-Data\…\rpm\…\plugin_01FHqM1TTEjJH1AWW2LfSrkT\skills\ui-review\SKILL.md`; Phase 2 followed that file by hand. In a new session `/3d633e8a-5eb0-4e7e-a7cc-826df3151b9c:review` should work.
@@ -93,6 +94,7 @@ bin\Release\net10.0-windows10.0.22621.0\GlowForge.exe
 | `--probe --fans` | Needs admin. Read-only: fan speeds and the fan chip's raw control registers. |
 | `--fan-guard`, `--fan-guard-launch` | Internal: used by `GlowForgeFanGuard.exe` (see fan control). |
 | `--mcp` | MCP server over stdio for AI assistants; forwards to the running app's local API (Settings › Local API must be on). |
+| (crash.log) | Unhandled exceptions, also from background threads, are appended to `crash.log` next to the exe. |
 | `--probe --gpu-scan` | Reads 0x71 on I2C ports 0–3, and sends the 0xAB handshake only where a read worked (never 0xAA). |
 
 **Files and fallback:**
@@ -302,12 +304,14 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 - **Phase 5, connect:**
   - **Local REST API and MCP: done** (`a1276bf`). `Engine/Api.cs`: http://localhost:47330/api/v1 (state, sensors, fans; POST profile, profile/next, brightness, pause), off by default, Bearer token `ApiToken` in glowforge.json, requests with an Origin header refused. `Engine/Mcp.cs`: `GlowForge.exe --mcp`. Fans are read only by design.
   - **WLED: done** (`301ac63`, `Drivers/Wled.cs`): Settings › WLED devices; DDP over UDP 4048. Tried only against a fake controller (`scratchpad/fakewled.py` pattern: HTTP /json/info + UDP listener).
-  - Left: an OpenRGB SDK server (so other apps can drive GlowForge's devices), E1.31, Hue (Entertainment API needs DTLS), LampArray ambient role (needs package identity, see the Chroma report).
+  - **OpenRGB SDK server: done** (`e581083`, `Engine/OrgbServer.cs`): Settings › Share devices with OpenRGB apps, 127.0.0.1:6742, protocol 0–4; client colours go to `RgbDevice.External` until it disconnects. Refuses the port GlowForge itself uses as an OpenRGB client. Tested with GlowForge's own `OrgbClient`, not yet with Artemis.
+  - Left: E1.31, Hue (Entertainment API needs DTLS), LampArray ambient role (needs package identity, see the Chroma report).
 - **Phase 6, ship:**
   - Effect files.
   - Optional HTML effects (WebView2, opt-in, loaded only when used).
-  - Settings migration and rollback.
-  - An installer.
+  - **Settings migration and rollback: done** (`9aab3bb`): `AppConfig.CurrentVersion` 2; an unreadable glowforge.json is kept as `glowforge.broken-*.json` and the newest good backup is used (tray balloon); `backups\` daily + before each migration, 14 kept; Settings › Restore settings from a backup (via `glowforge.restore.json` + restart).
+  - **Release zip: done** (`abe5376`): `tools\publish.ps1` → `dist\GlowForge-<date>.zip` (framework-dependent ~9 MB, `-SelfContained` option), includes GlowForgeFanGuard.exe (the csproj copied it on build only before).
+  - An installer: not done. Needs Inno Setup/WiX (a download, ask the user) or MSIX (needs a signing certificate; would also give package identity for the LampArray ambient role).
 
 **Why users would switch:**
 - Fan control and monitoring are free.
