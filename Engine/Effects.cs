@@ -68,6 +68,8 @@ public static class Effects
         () => new SolidFx(), () => new RainbowWaveFx(), () => new SpiralFx(), () => new GradientFx(),
         () => new BreathingFx(), () => new ColorCycleFx(), () => new PlasmaFx(), () => new AuroraFx(),
         () => new FireFx(), () => new RainFx(), () => new TwinkleFx(), () => new SweepFx(),
+        () => new NeonShiftFx(), () => new SideToSideFx(), () => new StarfieldFx(), () => new MeteorFx(),
+        () => new LavaLampFx(), () => new HeartbeatFx(), () => new RippleRainFx(), () => new BreathingGradientFx(),
         () => new SpectrumFx(), () => new PulseFx(), () => new AudioRainbowFx(),
         () => new ScreenFx(),
         () => new RippleFx(), () => new KeyGlowFx(),
