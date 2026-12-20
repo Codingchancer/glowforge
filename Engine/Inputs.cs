@@ -20,6 +20,15 @@ public sealed class AudioInput : IDisposable
     readonly object l = new();
     long lastData, nextStart;
 
+    // Beat detection: spectral flux of the bass bins (how much louder they got since the last frame) against an
+    // adaptive threshold of the last ~1.5 s, with a 250 ms refractory time. BPM from the median gap between beats.
+    readonly float[] prevMag = new float[64];
+    readonly Queue<float> flux = new();
+    readonly List<long> onsets = new();
+    long lastOnset;
+    int beats;
+    float bpm;
+
     void EnsureStarted()
     {
         if (cap != null || Environment.TickCount64 < nextStart) return;
@@ -69,6 +78,7 @@ public sealed class AudioInput : IDisposable
         }
         Fft(re, im);
         float binHz = (float)rate / N;
+        DetectBeat(binHz);
         var outB = new float[Bands];
         for (int b = 0; b < Bands; b++)
         {
@@ -115,6 +125,43 @@ public sealed class AudioInput : IDisposable
         }
     }
 
+    void DetectBeat(float binHz)
+    {
+        int i0 = Math.Max(1, (int)(40 / binHz)), i1 = Math.Min(prevMag.Length - 1, (int)(160 / binHz));
+        float f = 0;
+        for (int i = i0; i <= i1; i++)
+        {
+            float m = MathF.Log(1 + MathF.Sqrt(re[i] * re[i] + im[i] * im[i]));
+            f += MathF.Max(0, m - prevMag[i]);
+            prevMag[i] = m;
+        }
+        flux.Enqueue(f);
+        while (flux.Count > 130) flux.Dequeue();          // ~1.5 s at 512-sample hops
+        if (flux.Count < 20) return;
+        float mean = flux.Average(), sd = MathF.Sqrt(flux.Average(x => (x - mean) * (x - mean)));
+        long now = Environment.TickCount64;
+        if (f > mean + 1.6f * sd && f > 0.05f && now - lastOnset > 250)
+        {
+            lock (l)
+            {
+                if (lastOnset > 0) { onsets.Add(now - lastOnset); if (onsets.Count > 24) onsets.RemoveAt(0); }
+                lastOnset = now;
+                beats++;
+                if (onsets.Count >= 6)
+                {
+                    var gaps = onsets.Where(g => g is > 270 and < 1500).OrderBy(g => g).ToList();
+                    if (gaps.Count >= 4)
+                    {
+                        float b = 60000f / gaps[gaps.Count / 2];
+                        while (b < 70) b *= 2;
+                        while (b > 180) b /= 2;
+                        bpm = bpm == 0 ? b : bpm + (b - bpm) * 0.3f;
+                    }
+                }
+            }
+        }
+    }
+
     public void Snapshot(AudioState st, float dt)
     {
         EnsureStarted();
@@ -132,6 +179,14 @@ public sealed class AudioInput : IDisposable
         st.Mid = Avg(st.Bands, 5, 16);
         st.High = Avg(st.Bands, 16, Bands);
         st.Level = Avg(st.Bands, 0, Bands);
+        lock (l)
+        {
+            long since = Environment.TickCount64 - lastOnset;
+            st.Beat = silent || lastOnset == 0 ? 0 : MathF.Max(0, 1 - since / 200f);
+            st.Beats = beats;
+            if (silent && Environment.TickCount64 - lastData > 4000) { bpm = 0; onsets.Clear(); }
+            st.Bpm = bpm;
+        }
     }
 
     static float Avg(float[] a, int from, int to)

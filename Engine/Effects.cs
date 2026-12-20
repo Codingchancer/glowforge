@@ -4,6 +4,9 @@ public sealed class AudioState
 {
     public readonly float[] Bands = new float[32];
     public float Bass, Mid, High, Level;
+    public float Beat;          // 1 on a beat, fading to 0 over ~200 ms
+    public int Beats;           // counts up on every beat (effects compare it to the last one they saw)
+    public float Bpm;           // tempo estimate, 0 = not sure yet
 }
 
 public sealed class ScreenState
@@ -511,12 +514,13 @@ sealed class PulseFx : Effect
     readonly ChoiceParam band, mode;
     readonly BoolParam rainbow;
     float hue;
+    int seenBeats;
     public PulseFx()
     {
         col = C("color", "Color", Color.FromArgb(255, 30, 60));
         sens = F("sens", "Sensitivity", 0.3f, 3, 1.3f);
         band = Ch("band", "React to", 0, "Bass", "Mids", "Highs", "Everything");
-        mode = Ch("mode", "Mode", 0, "Flash", "Ring from center");
+        mode = Ch("mode", "Mode", 0, "Flash", "Ring from center", "Flash on beats");
         rainbow = B("rainbow", "Shift color on beats", false);
     }
     public override void Render(Canvas c, Ctx k)
@@ -524,6 +528,14 @@ sealed class PulseFx : Effect
         var a = k.Audio;
         float raw = band.Index switch { 0 => a.Bass, 1 => a.Mid, 2 => a.High, _ => a.Level };
         float lvl = MathF.Pow(Math.Clamp((raw - 0.25f) / 0.6f * sens.Value, 0, 1), 1.5f);
+        if (mode.Index == 2)
+        {
+            // a real beat (bass onset), not loudness: a sharp flash that fades, the colour moves on each beat
+            if (a.Beats != seenBeats) { seenBeats = a.Beats; hue += 0.13f; }
+            float f = MathF.Pow(a.Beat, 1.4f) * Math.Clamp(sens.Value / 1.3f, 0.3f, 1.5f);
+            c.Fill((rainbow.Value ? Rgba.Hsv(hue, 1, 1) : Rgba.From(col.Value)).WithA(Math.Clamp(f, 0, 1)));
+            return;
+        }
         hue += lvl * k.Dt * 0.6f;
         var cc = rainbow.Value ? Rgba.Hsv(hue, 1, 1) : Rgba.From(col.Value);
         if (mode.Index == 0) { c.Fill(cc.WithA(lvl)); return; }
