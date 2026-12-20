@@ -14,7 +14,10 @@ sealed class MainForm : Form
     readonly Slider brightBar = new() { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 150, Height = 26 };
     readonly CheckBox pauseBox = new() { Text = "Pause lighting" };   // state only; the player bar's play button drives it
     readonly TextBox appsBox = new() { Width = 260, PlaceholderText = "e.g. cs2, valorant, spotify" };
-    readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, Tag = "dim", AutoEllipsis = true };
+    // One line under the profile name; per-device rates are in its tooltip so the line never wraps.
+    readonly Label status = new() { Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.TopLeft, Tag = "dim", AutoEllipsis = true };
+    readonly ToolTip statusTip = new();
+    string statusTipText;
     readonly Label nowLabel = new() { Dock = DockStyle.Top, Height = 24, Font = Theme.Big, AutoEllipsis = true };
     readonly Label brightLabel = new() { AutoSize = false, Width = 44, Height = 36, TextAlign = ContentAlignment.MiddleLeft, Tag = "dim" };
     IconButton playBtn;
@@ -694,8 +697,10 @@ sealed class MainForm : Form
     void SlowTick()
     {
         status.Text = eng.Paused ? "Paused. The lights are off until you press play."
-            : $"{eng.Status}    {eng.Fps:0} FPS    {eng.LedReport}{(autoSwitched ? "    switched automatically for a running app" : "")}";
+            : $"{eng.Fps:0} FPS · {eng.Status}{(autoSwitched ? " · switched automatically for a running app" : "")}";
         if (eng.TestHeaders) status.Text = eng.TestInfo + "    Untick Settings > Test ARGB headers to stop.";
+        var tip = eng.Paused ? "" : eng.TestHeaders ? status.Text : eng.LedReport;
+        if (tip != statusTipText) { statusTipText = tip; statusTip.SetToolTip(status, tip); }
 
         if (eng.NeedsKeys && !KeyHook.Installed) KeyHook.Install();
         else if (!eng.NeedsKeys && KeyHook.Installed) KeyHook.Uninstall();
