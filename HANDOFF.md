@@ -250,9 +250,9 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
   - An A/B benchmark against SignalRGB on this PC: idle CPU, RAM over 24–72 h, 1% lows in games, HID packets per second.
 - **Phase 1, UI shell:**
   - An Effects grid with live mini-previews. **Done 20 Dec 2026** (`UI/EffectsPage.cs`, sidebar "Effects"): 19 cards drawn as a 20×12 LED-dot mosaic, each with its own Effect instance and fake audio/key/screen/sensor input. Click plays the effect alone in the active profile (Undo bar for 10 s); overlays (`Effect.Overlay`: Reactive, Sweep, Audio Spectrum, Audio Pulse) are marked "On top" and are added as a layer instead. Category chips, search, favourites (`AppConfig.Favourites`; star on hover, F key, right-click menu). The 66 ms preview timer runs only while the page is visible and the window isn't minimized, steps only the cards in view, and stops animating with Windows animations turned off. CPU: Lighting page 0.82–0.84% before and after; Effects page 1.30% (15 previews in view).
-  - A Devices page.
+  - A Devices page. **Done 20 Dec 2026** (`UI/DevicesPage.cs`, sidebar "Devices"): a row per device with an on/off switch, its live LEDs (repainted only when `FrameVersion` changes, only rows in view, only while the page shows), and a colour of its own in 2 clicks (Effect, 9 LED colours, Other via the colour dialog; saved as `DeviceLayout.Color`, applied in `LightEngine.Render`). The chevron opens name (`Layout.Label`, saved as you type), brightness, Identify (`LightEngine.Identify`: white breathing for 3.2 s, the rest dimmed) and, for D_LED1/D_LED2, the LED count (`cfg.ArgbLeds`, then a rescan). Header: Find my LEDs (`TestHeaders`) and Rescan. CPU with the page open: 0.49% (Lighting: 0.79%).
   - A layout editor that shows real LED dots, with box-select for zones and identify/pulse.
-  - Per-device colour in 2 clicks.
+  - Per-device colour in 2 clicks. **Done** (Devices page).
   - The review leftovers from section 7.
 - **Phase 2, cooling:**
   - FanControl-style curves: mix (max/min/avg), trigger, flat, sync, step up/down, start/stop %, hysteresis.

@@ -58,7 +58,8 @@ enum BtnKind { Normal, Primary, Danger, Quiet }
 sealed class FlatBtn : Pressable, IButtonControl
 {
     public BtnKind Kind { get; set; }
-    readonly string glyph;
+    string glyph;
+    public string Glyph { get => glyph; set { glyph = value; Invalidate(); } }
     public DialogResult DialogResult { get; set; }
     bool on;
     // for buttons that switch something on and off

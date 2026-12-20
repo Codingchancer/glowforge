@@ -25,8 +25,9 @@ sealed class MainForm : Form
     IconButton playBtn;
     LedStrip ledStrip;
     Control lightingPage;
-    enum Page { Lighting, Effects, Cooling }
+    enum Page { Lighting, Effects, Devices, Cooling }
     EffectsPage effectsPage;
+    DevicesPage devicesPage;
     Page page;
     readonly Dictionary<Page, (Control view, NavButton nav)> pages = new();
     readonly RowList deviceList = new(44, "Devices") { Empty = "No devices yet." };
@@ -85,9 +86,12 @@ sealed class MainForm : Form
         effectsPage.AddLayer += id => { AddLayer(id); effectsPage.ShowUndo($"{Effects.Catalog.First(f => f.Id == id).Name} added on top in \u201C{eng.Active.Name}\u201D."); };
         effectsPage.Undo += UndoEffect;
         effectsPage.FavouritesChanged += MarkDirty;
+        devicesPage = new DevicesPage(eng, cfg) { Dock = DockStyle.Fill, Visible = false };
+        devicesPage.Changed += () => { MarkDirty(); RefreshDevices(); };
         // docking: the last added is laid out first, so the player bar spans the full width
         Controls.Add(cooling);
         Controls.Add(effectsPage);
+        Controls.Add(devicesPage);
         Controls.Add(lightingPage);
         var sidebar = BuildSidebar();
         var player = BuildPlayer();
@@ -95,7 +99,7 @@ sealed class MainForm : Form
         Controls.Add(player);
         // Tab goes the way the eye reads: sidebar, the page, then the player bar
         sidebar.TabIndex = 0;
-        lightingPage.TabIndex = effectsPage.TabIndex = cooling.TabIndex = 1;
+        lightingPage.TabIndex = effectsPage.TabIndex = devicesPage.TabIndex = cooling.TabIndex = 1;
         player.TabIndex = 2;
         Theme.Apply(this);
         ShowPage(Page.Lighting);
@@ -105,7 +109,7 @@ sealed class MainForm : Form
 
         view.SelectionChanged += SyncDeviceSelection;
         view.LayoutChanged += MarkDirty;
-        eng.DevicesChanged += () => { if (IsHandleCreated) BeginInvoke(RefreshDevices); };
+        eng.DevicesChanged += () => { if (IsHandleCreated) BeginInvoke(() => { RefreshDevices(); if (devicesPage.Visible) devicesPage.Rebuild(); }); };
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         frameTimer.Tick += (_, _) =>
@@ -351,7 +355,7 @@ sealed class MainForm : Form
         var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
         var menu = BuildSettingsMenu();
         settings.Click += (_, _) => menu.Show(settings, new Point(settings.Width, 0));
-        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling) };
+        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling) };
         // docked to the top: the last added is laid out first, so add bottom-up
         foreach (var (pg, glyph, name, view) in order.Reverse())
         {
@@ -817,15 +821,22 @@ sealed class MainForm : Form
         bool shown = IsHandleCreated && Visible;
         if (shown) SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
         SuspendLayout();
-        foreach (var (k, (v, nav)) in pages)
+        try
         {
-            if (k == p) v.Visible = true;
-            nav.Selected = k == p;
+            foreach (var (k, (v, nav)) in pages)
+            {
+                if (k == p) v.Visible = true;
+                nav.Selected = k == p;
+            }
+            foreach (var (k, (v, _)) in pages) if (k != p) v.Visible = false;
         }
-        foreach (var (k, (v, _)) in pages) if (k != p) v.Visible = false;
-        ResumeLayout();
+        finally
+        {
+            // whatever a page does when it shows, drawing and layout must come back (WM_SETREDRAW off also hides the window)
+            ResumeLayout();
+            if (shown) SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+        }
         if (!shown) return;
-        SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
         int ex = GetWindowLong(Handle, GWL_EXSTYLE);
         SetWindowLong(Handle, GWL_EXSTYLE, ex | WS_EX_COMPOSITED);
         RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);   // invalidate, erase, all children, update now

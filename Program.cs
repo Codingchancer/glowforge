@@ -27,6 +27,7 @@ static class Program
         Application.ThreadException += (_, e) =>
         {
             Engine.FanService.Current?.EmergencyStop();
+            try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n{e.Exception}\n\n"); } catch { }
             MessageBox.Show("GlowForge hit an error and handed the fans back to the BIOS:\n\n" + e.Exception.Message, "GlowForge");
         };
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

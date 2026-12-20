@@ -269,13 +269,22 @@ public sealed class LightEngine : IDisposable
         }
 
         float gb = Config.Brightness;
+        // Identify: the chosen device breathes white for a few seconds while everything else dims
+        if (identifyReq != null) { identifying = identifyReq; identifyUntil = t + 3.2; identifyReq = null; }
+        if (identifying != null && (t > identifyUntil || !Devices.Contains(identifying))) { identifying = null; dirty = true; }
         foreach (var d in Devices)
         {
             float b = gb * d.Layout.Brightness * (d.Layout.Enabled ? 1 : 0);
+            Rgba? fixedCol = ParseColor(d.Layout.Color);
+            if (identifying != null)
+            {
+                if (d == identifying) { fixedCol = new Rgba(1, 1, 1); b = 0.25f + 0.75f * (0.5f + 0.5f * MathF.Cos((float)(identifyUntil - t) * MathF.PI * 2.5f)); }
+                else b *= 0.12f;
+            }
             for (int i = 0; i < d.LedCount; i++)
             {
                 var p = d.CanvasPos[i];
-                var c = result.Sample(p.X, p.Y);
+                var c = fixedCol ?? result.Sample(p.X, p.Y);
                 int r = Rgba.Byte(c.R * b), g = Rgba.Byte(c.G * b), bl = Rgba.Byte(c.B * b);
                 d.Shown[i] = Color.FromArgb(r, g, bl);
                 d.Out[i] = (uint)(r | (g << 8) | (bl << 16));
@@ -297,10 +306,28 @@ public sealed class LightEngine : IDisposable
         }
         if (dirty) FrameVersion++;
 
-        if (TestHeaders) return true;
+        if (TestHeaders || identifying != null) return true;
         foreach (var l in Active.Layers)
             if (l.Enabled && l.Opacity > 0 && !l.Effect.Still) return true;
         return false;
+    }
+
+    // ---- per-device fixed colour and Identify ----
+
+    volatile RgbDevice identifyReq;
+    RgbDevice identifying;
+    double identifyUntil;
+
+    // Makes one device pulse white for about 3 seconds and dims the rest, so the user can see which one it is.
+    public void Identify(RgbDevice d) { identifyReq = d; Touch(); }
+
+    readonly Dictionary<string, Rgba?> parsedColors = new();
+    Rgba? ParseColor(string hex)
+    {
+        if (string.IsNullOrEmpty(hex)) return null;
+        if (parsedColors.TryGetValue(hex, out var c)) return c;
+        try { c = Rgba.From(ColorTranslator.FromHtml(hex)); } catch { c = null; }
+        return parsedColors[hex] = c;
     }
 
     static ReadOnlySpan<byte> Bytes(Rgba[] px) => System.Runtime.InteropServices.MemoryMarshal.AsBytes(px.AsSpan());

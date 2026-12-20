@@ -15,6 +15,7 @@ public sealed class DeviceLayout
     public float Brightness = 1;
     public string Shape = "Auto";
     public string Label = "";       // the user's own name for the device
+    public string Color = "";       // "#RRGGBB" = one fixed colour on this device instead of the effect; "" = follow the effect
 }
 
 public sealed class RgbDevice
