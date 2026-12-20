@@ -588,14 +588,22 @@ sealed class ScreenFx : Effect
     public override bool UsesScreen => true;
     readonly ChoiceParam mode;
     readonly FloatParam sat, smooth, gain;
+    readonly BoolParam match;
     Rgba[] prev;
     public ScreenFx()
     {
         mode = Ch("mode", "Mode", 0, "Mirror screen", "Average color");
-        sat = F("sat", "Saturation boost", 0, 2, 1.3f);
-        gain = F("gain", "Brightness boost", 0.5f, 3, 1.2f);
+        // new keys (were "sat" 1.3 / "gain" 1.2): profiles saved with the old boosted defaults start from true colors
+        sat = F("saturation", "Saturation", 0, 2, 1);
+        gain = F("brightness", "Brightness", 0.5f, 3, 1);
+        match = B("match", "Match the screen's colors on LEDs", true);
         smooth = F("smooth", "Smoothing", 0, 0.95f, 0.5f);
     }
+
+    // A monitor dims mid-tones on purpose (sRGB gamma); an LED's brightness follows the value sent. Converting to
+    // linear light makes an LED glow as bright as that spot on the screen looks: grey 60 is dim there, so it's
+    // dim on the LEDs too, and mixed colors (skin, teal) keep their hue instead of washing out towards white.
+    static float Linear(float v) => v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
     public override void Render(Canvas c, Ctx k)
     {
         var s = k.Screen;
@@ -607,8 +615,14 @@ sealed class ScreenFx : Effect
                 Rgba col = s.Px.Length == 0 ? Rgba.Black
                     : mode.Index == 1 ? s.Avg
                     : Canvas.SampleArray(s.Px, s.W, s.H, (x + 0.5f) / c.W * s.W, (y + 0.5f) / c.H * s.H);
-                col.ToHsv(out float h, out float sa, out float v);
-                col = Rgba.Hsv(h, MathF.Min(1, sa * sat.Value), MathF.Min(1, v * gain.Value));
+                if (sat.Value != 1)
+                {
+                    col.ToHsv(out float h, out float sa, out float v);
+                    col = Rgba.Hsv(h, MathF.Min(1, sa * sat.Value), v);
+                }
+                if (match.Value) col = new Rgba(Linear(col.R), Linear(col.G), Linear(col.B));
+                float g = gain.Value;
+                if (g != 1) col = new Rgba(MathF.Min(1, col.R * g), MathF.Min(1, col.G * g), MathF.Min(1, col.B * g));
                 int i = y * c.W + x;
                 prev[i] = Rgba.Lerp(col, prev[i], keep);
                 c.Px[i] = prev[i].WithA(1);
