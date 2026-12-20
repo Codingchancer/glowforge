@@ -671,9 +671,28 @@ sealed class MainForm : Form
         Activate();
     }
 
+    // "GlowForge.exe --exit" closes the running copy the normal way (fans back to BIOS, lights off).
+    // The message is let through UIPI so a non-admin command can close an admin copy.
+    static readonly int ExitMsg = RegisterWindowMessage("GlowForge_Exit");
+
+    public static void AskRunningCopyToExit()
+    {
+        var procs = Process.GetProcessesByName("GlowForge").Where(p => p.Id != Environment.ProcessId).ToList();
+        var pids = procs.Select(p => (uint)p.Id).ToHashSet();
+        // every top-level window of a running GlowForge, hidden ones too (it lives in the tray)
+        EnumWindows((hwnd, _) =>
+        {
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pids.Contains(pid)) PostMessage(hwnd, ExitMsg, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+        foreach (var p in procs) { try { p.WaitForExit(15000); } catch { } }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        ChangeWindowMessageFilterEx(Handle, ExitMsg, 1, IntPtr.Zero);
         Theme.DarkTitle(Handle);
         RegisterHotKey(Handle, 1, 0x3, (uint)Keys.P);
         RegisterHotKey(Handle, 2, 0x3, (uint)Keys.L);
@@ -683,6 +702,7 @@ sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == ExitMsg && ExitMsg != 0) { ExitApp(); return; }
         if (m.Msg == 0x0312)
         {
             switch ((int)m.WParam)
@@ -732,6 +752,12 @@ sealed class MainForm : Form
         tray.Dispose();
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessage(string name);
+    delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc fn, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, int msg, uint action, IntPtr info);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 }

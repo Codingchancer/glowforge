@@ -1,6 +1,6 @@
 - Read HANDOFF.md first.
 - Never send 0xAA to the GPU RGB chip (it writes to the card's flash).
-- Never kill GlowForge with Stop-Process while it drives the GPU; close it normally (tray > Exit).
+- Close or restart GlowForge yourself, without asking the user: run `GlowForge.exe --exit` (clean shutdown: fans back to BIOS, lights off; also closes the admin copy). Use Stop-Process only if --exit fails.
 - Close SignalRGB, iCUE, RGB Fusion and OpenRGB before testing on real hardware.
 - Fixes must not break other features. Check UI changes with a screenshot.
 - Keep answers short.

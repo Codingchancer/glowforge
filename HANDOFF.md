@@ -39,6 +39,7 @@ dotnet build -c Release
 bin\Release\net10.0-windows10.0.22621.0\GlowForge.exe
 ```
 
+- `GlowForge.exe --exit` closes a running copy cleanly (fans back to BIOS, lights off), even one running as admin.
 - `GlowForge.exe --probe` lists HID devices and the GPU's PCI IDs in `probe.txt` (read-only, safe). `--probe --gpu` also tests the GPU RGB handshake.
 - Settings are stored in `glowforge.json` next to the exe.
 - If no supported device is found, it shows demo devices, so the UI works on any PC.

@@ -6,6 +6,7 @@ static class Program
     static void Main(string[] args)
     {
         if (args.Contains("--probe")) { Drivers.Probe.Run(args); return; }
+        if (args.Contains("--exit")) { UI.MainForm.AskRunningCopyToExit(); return; }
         using var mutex = new Mutex(true, "GlowForge_SingleInstance", out bool first);
         // "Restart as administrator": the old copy is still closing, so wait for it instead of quitting
         if (!first && args.Contains("--elevated-restart"))
