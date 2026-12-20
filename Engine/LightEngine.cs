@@ -269,26 +269,32 @@ public sealed class LightEngine : IDisposable
         }
 
         float gb = Config.Brightness;
-        // Identify: the chosen device breathes white for a few seconds while everything else dims
+        // Identify: the chosen LEDs breathe white for a few seconds while everything else dims
         if (identifyReq != null) { identifying = identifyReq; identifyUntil = t + 3.2; identifyReq = null; }
-        if (identifying != null && (t > identifyUntil || !Devices.Contains(identifying))) { identifying = null; dirty = true; }
+        if (identifying != null && t > identifyUntil) { identifying = null; dirty = true; }
+        float pulse = identifying == null ? 0 : 0.25f + 0.75f * (0.5f + 0.5f * MathF.Cos((float)(identifyUntil - t) * MathF.PI * 2.5f));
         foreach (var d in Devices)
         {
             float b = gb * d.Layout.Brightness * (d.Layout.Enabled ? 1 : 0);
             Rgba? fixedCol = ParseColor(d.Layout.Color);
-            if (identifying != null)
-            {
-                if (d == identifying) { fixedCol = new Rgba(1, 1, 1); b = 0.25f + 0.75f * (0.5f + 0.5f * MathF.Cos((float)(identifyUntil - t) * MathF.PI * 2.5f)); }
-                else b *= 0.12f;
-            }
+            HashSet<int> idSet = null;
+            bool idAll = false, idHere = identifying != null && identifying.TryGetValue(d, out idSet);
+            if (idHere) idAll = idSet == null;
             for (int i = 0; i < d.LedCount; i++)
             {
                 var p = d.CanvasPos[i];
                 var c = fixedCol ?? result.Sample(p.X, p.Y);
-                int r = Rgba.Byte(c.R * b), g = Rgba.Byte(c.G * b), bl = Rgba.Byte(c.B * b);
+                float k = b;
+                if (identifying != null)
+                {
+                    if (idAll || idHere && idSet.Contains(i)) { c = new Rgba(1, 1, 1); k = pulse; }
+                    else k *= 0.12f;
+                }
+                int r = Rgba.Byte(c.R * k), g = Rgba.Byte(c.G * k), bl = Rgba.Byte(c.B * k);
                 d.Shown[i] = Color.FromArgb(r, g, bl);
                 d.Out[i] = (uint)(r | (g << 8) | (bl << 16));
             }
+            if (identifying == null) ApplyZones(d, b);
         }
         if (TestHeaders) RenderHeaderTest(t);
 
@@ -314,12 +320,33 @@ public sealed class LightEngine : IDisposable
 
     // ---- per-device fixed colour and Identify ----
 
-    volatile RgbDevice identifyReq;
-    RgbDevice identifying;
+    volatile Dictionary<RgbDevice, HashSet<int>> identifyReq;   // a null set means the whole device
+    Dictionary<RgbDevice, HashSet<int>> identifying;
     double identifyUntil;
 
     // Makes one device pulse white for about 3 seconds and dims the rest, so the user can see which one it is.
-    public void Identify(RgbDevice d) { identifyReq = d; Touch(); }
+    public void Identify(RgbDevice d) => Identify(new Dictionary<RgbDevice, HashSet<int>> { [d] = null });
+
+    // The same for any LEDs (a box selection or a zone).
+    public void Identify(Dictionary<RgbDevice, HashSet<int>> leds) { identifyReq = leds; Touch(); }
+
+    // Zones paint over the effect and the device colour: their own colour, or dark when the zone is off.
+    void ApplyZones(RgbDevice d, float b)
+    {
+        foreach (var z in Config.Zones)
+        {
+            if (!z.Leds.TryGetValue(d.Key, out var idx)) continue;
+            Rgba? col = z.Enabled ? ParseColor(z.Color) : new Rgba(0, 0, 0);
+            if (col is not Rgba c) continue;
+            int r = Rgba.Byte(c.R * b), g = Rgba.Byte(c.G * b), bl = Rgba.Byte(c.B * b);
+            foreach (int i in idx)
+            {
+                if (i < 0 || i >= d.LedCount) continue;
+                d.Shown[i] = Color.FromArgb(r, g, bl);
+                d.Out[i] = (uint)(r | (g << 8) | (bl << 16));
+            }
+        }
+    }
 
     readonly Dictionary<string, Rgba?> parsedColors = new();
     Rgba? ParseColor(string hex)

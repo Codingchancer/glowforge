@@ -63,6 +63,17 @@ public sealed class Profile
     }
 }
 
+// A named group of LEDs across devices. On with a colour: those LEDs show that colour. On without one: they follow
+// the effect (the zone is just a saved selection). Off: those LEDs stay dark.
+public sealed class LedZone
+{
+    public string Name = "";
+    public string Color = "";
+    public bool Enabled = true;
+    public Dictionary<string, List<int>> Leds = new();   // RgbDevice.Key -> LED indices
+    public int Count => Leds.Values.Sum(l => l.Count);
+}
+
 public sealed class AppConfig
 {
     public string Host = "127.0.0.1";
@@ -75,8 +86,9 @@ public sealed class AppConfig
     public int[] ArgbLeds = { 0, 0 };   // D_LED1/D_LED2 LED counts, 0 = detect
     public string ActiveProfile = "Rainbow + Ripples";
     public Dictionary<string, DeviceLayout> Layouts = new();
-    public Dictionary<string, FanSetting> Fans = new();
-    public List<string> Favourites = new();   // effect ids starred on the Effects page   // fan header id -> setting (lock the AppConfig to change)
+    public Dictionary<string, FanSetting> Fans = new();   // fan header id -> setting (lock the AppConfig to change)
+    public List<string> Favourites = new();               // effect ids starred on the Effects page
+    public List<LedZone> Zones = new();                   // named groups of LEDs, made by box-selecting on the canvas
     public List<Profile> Profiles = new();
 
     static readonly JsonSerializerOptions Opts = new() { IncludeFields = true, WriteIndented = true };

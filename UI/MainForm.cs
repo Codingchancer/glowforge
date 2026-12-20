@@ -37,6 +37,10 @@ sealed class MainForm : Form
     FlowLayoutPanel shapeRow;
     ScrollPanel layerScroll;
     readonly RowStyle layerRow = new(SizeType.Absolute, 2 * 32 + 6);
+    readonly RowList zoneList = new(36, "Zones") { Empty = "Drag across LEDs on the canvas to pick them, then save them as a zone." };
+    readonly RowStyle zoneRow = new(SizeType.Absolute, 48);
+    readonly SelectionBar selBar = new();
+    LedZone activeZone;
     FlatBtn removeBtn, upBtn, downBtn;
     Label devBrightLabel;
     readonly RowList layerList = new(32, "Layers") { Empty = "No layers. Add an effect to light things up." };
@@ -108,6 +112,13 @@ sealed class MainForm : Form
         tray.DoubleClick += (_, _) => ShowWindow();
 
         view.SelectionChanged += SyncDeviceSelection;
+        view.PickChanged += OnPickChanged;
+        view.IdentifyRequested += IdentifyPicked;
+        view.MenuRequested += ShowCanvasMenu;
+        selBar.Colour += ColourPicked;
+        selBar.SaveZone += SaveOrRenameZone;
+        selBar.Identify += IdentifyPicked;
+        selBar.Clear += () => view.SetPicked(null);
         view.LayoutChanged += MarkDirty;
         eng.DevicesChanged += () => { if (IsHandleCreated) BeginInvoke(() => { RefreshDevices(); if (devicesPage.Visible) devicesPage.Rebuild(); }); };
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -131,6 +142,7 @@ sealed class MainForm : Form
         RefreshProfiles();
         RefreshDevices();
         RefreshLayers();
+        RefreshZones();
         updatingUi = true;
         brightBar.Value = (int)Math.Round(cfg.Brightness * 100);
         updatingUi = false;
@@ -223,17 +235,14 @@ sealed class MainForm : Form
 
         var arrange = new FlatBtn("Auto-arrange all devices", () => { eng.ArrangeAll(); MarkDirty(); }, glyph: "\uE8A9") { Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };
         t.Controls.Add(arrange);
-        t.Controls.Add(new Label
-        {
-            Text = "Drag devices on the canvas to place them like they sit in your PC. Drag the purple corner to resize.",
-            AutoSize = false, Height = 52, Dock = DockStyle.Fill, Tag = "dim", Margin = new Padding(0, 8, 0, 0),
-        });
+        t.Controls.Add(Theme.Header("Zones"));
+        t.Controls.Add(new ScrollPanel(zoneList) { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) });
 
         // Pin every control to its row: rows that are hidden and shown again would otherwise be re-flowed out of order.
         t.RowCount = t.Controls.Count;
         for (int i = 0; i < t.Controls.Count; i++)
         {
-            t.RowStyles.Add(new RowStyle(i == 1 ? SizeType.Percent : SizeType.AutoSize, 100));
+            t.RowStyles.Add(i == t.Controls.Count - 1 ? zoneRow : new RowStyle(i == 1 ? SizeType.Percent : SizeType.AutoSize, 100));
             t.SetCellPosition(t.Controls[i], new TableLayoutPanelCellPosition(0, i));
         }
 
@@ -249,6 +258,21 @@ sealed class MainForm : Form
             lock (eng.Sync) view.Selected = i >= 0 && i < listed.Length ? listed[i] : null;
             SyncDeviceSelection();
         };
+        zoneList.Checked += i =>
+        {
+            if (i >= cfg.Zones.Count) return;
+            lock (eng.Sync) cfg.Zones[i].Enabled = zoneList[i].Checked;
+            MarkDirty();
+            RefreshZones();
+        };
+        zoneList.Selected += () =>
+        {
+            int i = zoneList.SelectedIndex;
+            if (i < 0 || i >= cfg.Zones.Count) return;
+            activeZone = cfg.Zones[i];
+            view.SetPicked(ZoneLeds(activeZone));
+        };
+        zoneList.RightClicked += i => { if (i >= 0 && i < cfg.Zones.Count) ShowZoneMenu(cfg.Zones[i], zoneList, zoneList.PointToClient(Cursor.Position)); };
         shapeBox.SelectedIndexChanged += (_, _) => { if (!updatingUi) EditDevice(l => l.Shape = (string)shapeBox.SelectedItem); };
         devBright.ValueChanged += (_, _) => { if (!updatingUi) EditDevice(l => l.Brightness = devBright.Value / 100f); };
         return t;
@@ -334,6 +358,7 @@ sealed class MainForm : Form
         }
         var stage = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(14, 0, 14, 0) };
         stage.Controls.Add(view);
+        stage.Controls.Add(selBar);
         var left = Card(BuildLeft(), DockStyle.Left, 272);
         var right = Card(BuildRight(), DockStyle.Right, 340);
         var top = BuildTop();
@@ -622,6 +647,141 @@ sealed class MainForm : Form
         Title = l.Effect.Name, Checked = l.Enabled,
         Right = l.Blend == "Normal" ? (l.Opacity < 1 ? $"{l.Opacity:0%}" : null) : l.Blend + (l.Opacity < 1 ? $" {l.Opacity:0%}" : ""),
     };
+
+    // ---------------- zones and the LED pick on the canvas ----------------
+
+    Dictionary<RgbDevice, HashSet<int>> ZoneLeds(LedZone z)
+    {
+        var map = new Dictionary<RgbDevice, HashSet<int>>();
+        lock (eng.Sync)
+            foreach (var d in eng.Devices)
+                if (z.Leds.TryGetValue(d.Key, out var idx)) map[d] = idx.Where(i => i >= 0 && i < d.LedCount).ToHashSet();
+        return map;
+    }
+
+    bool PickIs(LedZone z)
+    {
+        var a = ZoneLeds(z);
+        return a.Count == view.Picked.Count && a.All(kv => view.Picked.TryGetValue(kv.Key, out var s) && s.SetEquals(kv.Value));
+    }
+
+    void OnPickChanged()
+    {
+        if (activeZone != null && (!cfg.Zones.Contains(activeZone) || !PickIs(activeZone))) activeZone = null;
+        updatingUi = true;
+        zoneList.SelectedIndex = activeZone == null ? -1 : cfg.Zones.IndexOf(activeZone);
+        updatingUi = false;
+        selBar.Show(view.PickedCount, activeZone);
+    }
+
+    void RefreshZones()
+    {
+        string Describe(LedZone z) => (z.Enabled ? string.IsNullOrEmpty(z.Color) ? "follows the effect" : z.Color.ToUpperInvariant() : "off");
+        Color? Dot(LedZone z) { try { return z.Enabled && !string.IsNullOrEmpty(z.Color) ? ColorTranslator.FromHtml(z.Color) : null; } catch { return null; } }
+        zoneList.Fill(cfg.Zones.Select(z => new Row { Title = z.Name, Sub = $"{z.Count} LEDs \u00B7 {Describe(z)}", Checked = z.Enabled, Dot = Dot(z) }),
+            activeZone == null ? -1 : cfg.Zones.IndexOf(activeZone));
+        zoneRow.Height = Math.Clamp(cfg.Zones.Count, 1, 4) * 36 + 12;
+        selBar.Show(view.PickedCount, activeZone);
+    }
+
+    LedZone NewZone(string name)
+    {
+        var z = new LedZone { Name = name };
+        foreach (var (d, set) in view.Picked) z.Leds[d.Key] = set.OrderBy(i => i).ToList();
+        lock (eng.Sync) cfg.Zones.Add(z);
+        activeZone = z;
+        return z;
+    }
+
+    string NextZoneName()
+    {
+        int n = 1;
+        while (cfg.Zones.Any(z => z.Name == $"Zone {n}")) n++;
+        return $"Zone {n}";
+    }
+
+    // a colour on picked LEDs: recolour their zone, or make one ("Zone 2") that the user can rename later
+    void ColourPicked(string hex)
+    {
+        if (view.PickedCount == 0) return;
+        if (activeZone == null) { if (hex.Length == 0) return; NewZone(NextZoneName()); }
+        lock (eng.Sync) { activeZone.Color = hex; activeZone.Enabled = true; }
+        MarkDirty();
+        RefreshZones();
+    }
+
+    void SaveOrRenameZone()
+    {
+        if (view.PickedCount == 0) return;
+        var name = Dialog.Ask(this, activeZone == null ? "Save as zone" : "Rename zone", activeZone?.Name ?? NextZoneName(),
+            activeZone == null ? "Save" : "Rename", activeZone == null ? "A zone keeps these LEDs together, so you can color them or turn them off in one click." : null);
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (activeZone == null) NewZone(name.Trim());
+        else lock (eng.Sync) activeZone.Name = name.Trim();
+        MarkDirty();
+        RefreshZones();
+    }
+
+    void IdentifyPicked()
+    {
+        if (view.PickedCount > 0) eng.Identify(view.Picked.ToDictionary(kv => kv.Key, kv => new HashSet<int>(kv.Value)));
+        else if (view.Selected != null) eng.Identify(view.Selected);
+        else return;
+        if (eng.Paused) status.Text = "Lighting is paused: resume it to see Identify on your devices.";
+    }
+
+    void ShowZoneMenu(LedZone z, Control at, Point p)
+    {
+        var m = Theme.Menu();
+        m.Items.Add("Pick its LEDs", null, (_, _) => { activeZone = z; view.SetPicked(ZoneLeds(z)); });
+        m.Items.Add("Identify", null, (_, _) => eng.Identify(ZoneLeds(z)));
+        m.Items.Add("Follow the effect", null, (_, _) => { lock (eng.Sync) z.Color = ""; MarkDirty(); RefreshZones(); });
+        m.Items.Add("Rename\u2026", null, (_, _) =>
+        {
+            var name = Dialog.Ask(this, "Rename zone", z.Name, "Rename");
+            if (string.IsNullOrWhiteSpace(name)) return;
+            lock (eng.Sync) z.Name = name.Trim();
+            MarkDirty();
+            RefreshZones();
+        });
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add("Delete zone", null, (_, _) =>
+        {
+            lock (eng.Sync) cfg.Zones.Remove(z);
+            if (activeZone == z) activeZone = null;
+            MarkDirty();
+            RefreshZones();
+            OnPickChanged();
+        });
+        m.Show(at, p);
+    }
+
+    void ShowCanvasMenu(Point p)
+    {
+        var m = Theme.Menu();
+        var d = view.Selected;
+        if (view.PickedCount > 0)
+        {
+            m.Items.Add($"Identify {view.PickedCount} picked LED{(view.PickedCount == 1 ? "" : "s")}", null, (_, _) => IdentifyPicked());
+            m.Items.Add(activeZone == null ? "Save as zone\u2026" : $"Rename \u201C{activeZone.Name}\u201D\u2026", null, (_, _) => SaveOrRenameZone());
+            m.Items.Add("Clear pick", null, (_, _) => view.SetPicked(null));
+        }
+        if (d != null)
+        {
+            if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
+            m.Items.Add($"Identify \u201C{d.DisplayName}\u201D", null, (_, _) => eng.Identify(d));
+            m.Items.Add("Pick all its LEDs", null, (_, _) => view.SetPicked(new() { [d] = Enumerable.Range(0, d.LedCount).ToHashSet() }));
+            m.Items.Add("Turn 90\u00B0", null, (_, _) => view.EditSelected(l => l.Rotation = (l.Rotation + 90) % 360));
+            m.Items.Add(d.Layout.Enabled ? "Turn off" : "Turn on", null, (_, _) => { lock (eng.Sync) d.Layout.Enabled = !d.Layout.Enabled; MarkDirty(); RefreshDevices(); });
+        }
+        if (view.CanUndo)
+        {
+            if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(new ToolStripMenuItem("Undo move", null, (_, _) => view.Undo()) { ShortcutKeyDisplayString = "Ctrl+Z" });
+        }
+        if (m.Items.Count == 0) m.Items.Add(new ToolStripMenuItem("Drag across LEDs to pick them") { Enabled = false });
+        m.Show(view, p);
+    }
 
     void RefreshLayers(int select = 0)
     {

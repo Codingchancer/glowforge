@@ -12,19 +12,41 @@ sealed class CanvasView : Control
     readonly Bitmap bmp = new(LightEngine.CW, LightEngine.CH, PixelFormat.Format32bppRgb);
     public RgbDevice Selected;
     RgbDevice hovered;
-    public event Action SelectionChanged, LayoutChanged;
+    public event Action SelectionChanged, LayoutChanged, PickChanged;
+    public event Action<Point> MenuRequested;
+
+    // LEDs picked with a box drag (device -> LED indices), shown with a ring; the zones list and selection bar use it
+    public readonly Dictionary<RgbDevice, HashSet<int>> Picked = new();
+    public int PickedCount => Picked.Values.Sum(s => s.Count);
 
     RectangleF area;
     float scale = 1;
-    enum DragMode { None, Move, Resize }
+    enum DragMode { None, Move, Resize, Box }
     DragMode drag;
     PointF grab;
+    Point boxFrom, boxTo;
+    bool boxAdd;
+
+    // layout undo: the device's layout before each move, resize, nudge or turn
+    readonly Stack<(RgbDevice Dev, DeviceLayout Was)> undo = new();
+    static DeviceLayout Copy(DeviceLayout l) => new() { X = l.X, Y = l.Y, W = l.W, H = l.H, Rotation = l.Rotation, Enabled = l.Enabled, Brightness = l.Brightness, Shape = l.Shape, Label = l.Label, Color = l.Color };
 
     public CanvasView(LightEngine engine)
     {
         eng = engine;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         BackColor = Theme.Bg;
+        TabStop = true;
+        AccessibleName = "Layout canvas";
+        AccessibleDescription = "Arrow keys or WASD move the selected device, Q and E turn it, I identifies, Esc clears, Ctrl+Z undoes.";
+    }
+
+    public void SetPicked(Dictionary<RgbDevice, HashSet<int>> leds)
+    {
+        Picked.Clear();
+        if (leds != null) foreach (var (d, set) in leds) if (set.Count > 0) Picked[d] = new HashSet<int>(set);
+        Invalidate();
+        PickChanged?.Invoke();
     }
 
     // a rescan removed the selected device: drop it, and any drag that was holding it
@@ -32,6 +54,7 @@ sealed class CanvasView : Control
     {
         Selected = null;
         drag = DragMode.None;
+        foreach (var d in Picked.Keys.ToList()) if (!eng.Devices.Contains(d)) Picked.Remove(d);
     }
 
     public void RefreshFrame()
@@ -82,13 +105,17 @@ sealed class CanvasView : Control
                 float minDim = Math.Min(r.Width, r.Height);
                 ledR = Math.Min(ledR, Math.Max(2f, minDim / 2.2f));
             }
+            Picked.TryGetValue(d.Dev, out var picks);
+            using var b = new SolidBrush(Color.Black);
+            using var ring = new Pen(Theme.Text, 1.6f);
             for (int i = 0; i < leds; i++)
             {
                 var p = d.Pos[i];
                 float x = area.X + p.X * scale, y = area.Y + p.Y * scale;
-                using var b = new SolidBrush(d.Enabled ? d.Cols[i] : Color.FromArgb(40, 40, 48));
+                b.Color = d.Enabled ? d.Cols[i] : Color.FromArgb(40, 40, 48);
                 g.FillEllipse(b, x - ledR, y - ledR, ledR * 2, ledR * 2);
                 g.DrawEllipse(ledEdge, x - ledR, y - ledR, ledR * 2, ledR * 2);
+                if (picks != null && picks.Contains(i)) g.DrawEllipse(ring, x - ledR - 2, y - ledR - 2, ledR * 2 + 4, ledR * 2 + 4);
             }
             if (sel)
             {
@@ -97,7 +124,22 @@ sealed class CanvasView : Control
             }
         }
         DrawLabels(g, shots);
+        if (drag == DragMode.Box)
+        {
+            var r = BoxRect;
+            using var fill = new SolidBrush(Color.FromArgb(46, Theme.AccentHi));
+            using var edge = new Pen(Theme.AccentHi, 1f) { DashStyle = DashStyle.Dash };
+            g.FillRectangle(fill, r);
+            g.DrawRectangle(edge, r);
+        }
+        if (Focused && ShowFocusCues)
+        {
+            using var fp = new Pen(Color.FromArgb(120, Theme.Text), 1f) { DashStyle = DashStyle.Dot };
+            g.DrawRectangle(fp, area.X - 4, area.Y - 4, area.Width + 8, area.Height + 8);
+        }
     }
+
+    Rectangle BoxRect => Rectangle.FromLTRB(Math.Min(boxFrom.X, boxTo.X), Math.Min(boxFrom.Y, boxTo.Y), Math.Max(boxFrom.X, boxTo.X), Math.Max(boxFrom.Y, boxTo.Y));
 
     // Each name goes above its device, else below, else inside, wherever it covers no other device or name.
     // A name with no free spot shows only while its device is pointed at or selected.
@@ -149,23 +191,49 @@ sealed class CanvasView : Control
     {
         Focus();
         var p = ToCanvas(e.Location);
+        if (e.Button == MouseButtons.Right)
+        {
+            var hitR = DeviceAt(p);
+            if (hitR != null && hitR != Selected) { Selected = hitR; SelectionChanged?.Invoke(); Invalidate(); }
+            return;
+        }
+        if (e.Button != MouseButtons.Left) return;
+        bool boxKey = (ModifierKeys & (Keys.Shift | Keys.Alt | Keys.Control)) != 0;
         lock (eng.Sync)
         {
-            if (Selected != null)
+            if (!boxKey && Selected != null)
             {
                 var r = ToScreen(Selected.Layout);
                 if (Math.Abs(e.X - r.Right) <= 8 && Math.Abs(e.Y - r.Bottom) <= 8) { drag = DragMode.Resize; return; }
             }
-            RgbDevice hit = null;
+            var hit = boxKey ? null : DeviceAt(p);
+            if (hit == null)
+            {
+                // empty space (or Shift/Ctrl/Alt anywhere): draw a box to pick LEDs
+                drag = DragMode.Box;
+                boxFrom = boxTo = e.Location;
+                boxAdd = (ModifierKeys & (Keys.Shift | Keys.Control)) != 0;
+                Invalidate();
+                return;
+            }
+            if (hit != Selected) { Selected = hit; SelectionChanged?.Invoke(); }
+            drag = DragMode.Move;
+            grab = new PointF(p.X - hit.Layout.X, p.Y - hit.Layout.Y);
+        }
+        if (Selected != null) undo.Push((Selected, Copy(Selected.Layout)));
+        Invalidate();
+    }
+
+    // the top-most device under a canvas point (call under eng.Sync)
+    RgbDevice DeviceAt(PointF p)
+    {
+        lock (eng.Sync)
             for (int i = eng.Devices.Count - 1; i >= 0; i--)
             {
                 var l = eng.Devices[i].Layout;
-                if (p.X >= l.X && p.X <= l.X + l.W && p.Y >= l.Y && p.Y <= l.Y + l.H) { hit = eng.Devices[i]; break; }
+                if (p.X >= l.X && p.X <= l.X + l.W && p.Y >= l.Y && p.Y <= l.Y + l.H) return eng.Devices[i];
             }
-            if (hit != Selected) { Selected = hit; SelectionChanged?.Invoke(); }
-            if (hit != null) { drag = DragMode.Move; grab = new PointF(p.X - hit.Layout.X, p.Y - hit.Layout.Y); }
-        }
-        Invalidate();
+        return null;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -189,6 +257,7 @@ sealed class CanvasView : Control
             }
             return;
         }
+        if (drag == DragMode.Box) { boxTo = e.Location; Invalidate(); return; }
         lock (eng.Sync)
         {
             if (Selected == null) { drag = DragMode.None; return; }
@@ -212,6 +281,117 @@ sealed class CanvasView : Control
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        if (drag != DragMode.None) { drag = DragMode.None; LayoutChanged?.Invoke(); }
+        if (e.Button == MouseButtons.Right) { MenuRequested?.Invoke(e.Location); return; }
+        if (drag == DragMode.Box)
+        {
+            drag = DragMode.None;
+            var r = BoxRect;
+            if (!boxAdd) Picked.Clear();
+            if (r.Width < 3 && r.Height < 3)
+            {
+                // a plain click on empty space clears both selections
+                if (Selected != null && !boxAdd) { Selected = null; SelectionChanged?.Invoke(); }
+            }
+            else
+            {
+                lock (eng.Sync)
+                    foreach (var d in eng.Devices)
+                        for (int i = 0; i < d.CanvasPos.Length; i++)
+                        {
+                            var q = d.CanvasPos[i];
+                            if (!r.Contains((int)(area.X + q.X * scale), (int)(area.Y + q.Y * scale))) continue;
+                            if (!Picked.TryGetValue(d, out var set)) Picked[d] = set = new HashSet<int>();
+                            set.Add(i);
+                        }
+            }
+            Invalidate();
+            PickChanged?.Invoke();
+            return;
+        }
+        if (drag != DragMode.None)
+        {
+            drag = DragMode.None;
+            // a click that moved nothing leaves nothing to undo
+            if (undo.Count > 0 && undo.Peek().Dev == Selected && Same(undo.Peek().Was, Selected?.Layout)) undo.Pop();
+            LayoutChanged?.Invoke();
+        }
+    }
+
+    static bool Same(DeviceLayout a, DeviceLayout b) => b != null && a.X == b.X && a.Y == b.Y && a.W == b.W && a.H == b.H && a.Rotation == b.Rotation;
+
+    // ---- keyboard: nudge, turn, identify, clear, undo ----
+
+    public event Action IdentifyRequested;
+
+    protected override bool IsInputKey(Keys k) => (k & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down || base.IsInputKey(k);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Control && e.KeyCode == Keys.Z) { Undo(); e.Handled = true; return; }
+        if (e.Control || e.Alt) return;
+        float step = e.Shift ? 5 : 1;
+        (float dx, float dy) = e.KeyCode switch
+        {
+            Keys.Left or Keys.A => (-step, 0f), Keys.Right or Keys.D => (step, 0f),
+            Keys.Up or Keys.W => (0f, -step), Keys.Down or Keys.S => (0f, step), _ => (0f, 0f),
+        };
+        if ((dx != 0 || dy != 0) && Selected != null)
+        {
+            EditSelected(l => { l.X = Math.Clamp(l.X + dx, -l.W / 2, LightEngine.CW - l.W / 2); l.Y = Math.Clamp(l.Y + dy, -l.H / 2, LightEngine.CH - l.H / 2); });
+            e.Handled = true;
+        }
+        else if (e.KeyCode is Keys.Q or Keys.E && Selected != null)
+        {
+            EditSelected(l => l.Rotation = ((l.Rotation + (e.KeyCode == Keys.E ? 90 : 270)) % 360));
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.I) { IdentifyRequested?.Invoke(); e.Handled = true; }
+        else if (e.KeyCode == Keys.Escape && (Picked.Count > 0 || Selected != null))
+        {
+            if (Picked.Count > 0) SetPicked(null);
+            else { Selected = null; SelectionChanged?.Invoke(); Invalidate(); }
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.Apps || e.KeyCode == Keys.F10 && e.Shift)
+        {
+            var at = Selected != null ? Rectangle.Round(ToScreen(Selected.Layout)) : Rectangle.Round(area);
+            MenuRequested?.Invoke(new Point(at.X + 8, at.Y + 8));
+            e.Handled = true;
+        }
+    }
+
+    public void EditSelected(Action<DeviceLayout> change)
+    {
+        if (Selected == null) return;
+        lock (eng.Sync)
+        {
+            undo.Push((Selected, Copy(Selected.Layout)));
+            change(Selected.Layout);
+        }
+        eng.Touch();
+        Invalidate();
+        LayoutChanged?.Invoke();
+    }
+
+    public bool CanUndo => undo.Count > 0;
+
+    public void Undo()
+    {
+        while (undo.Count > 0)
+        {
+            var (d, was) = undo.Pop();
+            lock (eng.Sync)
+            {
+                if (!eng.Devices.Contains(d)) continue;
+                var l = d.Layout;
+                if (l.X == was.X && l.Y == was.Y && l.W == was.W && l.H == was.H && l.Rotation == was.Rotation) continue;   // a click that moved nothing
+                l.X = was.X; l.Y = was.Y; l.W = was.W; l.H = was.H; l.Rotation = was.Rotation;
+            }
+            eng.Touch();
+            Invalidate();
+            LayoutChanged?.Invoke();
+            return;
+        }
     }
 }
