@@ -118,6 +118,7 @@ public sealed class FanService : IDisposable
     public volatile SensorReading[] Sensors = Array.Empty<SensorReading>();
     public readonly SensorHistory History = new();
     public volatile bool Watching;           // a page shows sensors: without admin they're only read while it does
+    public long WatchUntil;                  // the API asked for sensors: keep reading them until then
     public volatile CalibrationRun Calibrating;
     public event Action<CalibrationRun> CalibrationEnded;
     public static bool IsAdmin { get; } = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
@@ -199,7 +200,7 @@ public sealed class FanService : IDisposable
         catch (Exception ex) { Log("monitor-only open failed: " + ex.Message); return; }
         while (run)
         {
-            if (Watching) try { Read(); } catch (Exception ex) { Log("sensor read failed: " + ex.Message); }
+            if (Watching || Environment.TickCount64 < Interlocked.Read(ref WatchUntil)) try { Read(); } catch (Exception ex) { Log("sensor read failed: " + ex.Message); }
             Thread.Sleep(1000);
         }
     }

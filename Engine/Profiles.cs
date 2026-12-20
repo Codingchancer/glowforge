@@ -82,6 +82,9 @@ public sealed class AppConfig
     public int Version;
     public float Brightness = 1;
     public bool StartMinimized;
+    public bool ApiEnabled;                               // local HTTP API (Settings), off by default
+    public int ApiPort = LocalApi.DefaultPort;
+    public string ApiToken = "";
     public bool UseOpenRgb;
     public int[] ArgbLeds = { 0, 0 };   // D_LED1/D_LED2 LED counts, 0 = detect
     public string ActiveProfile = "Rainbow + Ripples";

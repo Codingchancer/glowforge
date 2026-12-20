@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 #pragma warning disable WFO1000
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -6,7 +7,7 @@ using Microsoft.Win32;
 
 namespace GlowForge.UI;
 
-sealed class MainForm : Form
+sealed class MainForm : Form, IApiHost
 {
     readonly LightEngine eng;
     readonly AppConfig cfg;
@@ -172,6 +173,7 @@ sealed class MainForm : Form
 
         eng.Start();
         fans.Start();
+        StartApi();
         frameTimer.Start();
         slowTimer.Start();
     }
@@ -532,8 +534,17 @@ sealed class MainForm : Form
             Dialog.Okay(this, "CS2 game events", msg, "OK");
         };
         m.Opening += (_, _) => cs2.Text = GameInput.Cs2CfgFile is { } f && File.Exists(f) ? "CS2 is set up for the Game Events effect (set up again)" : "Set up CS2 for the Game Events effect";
+        var apiItem = new ToolStripMenuItem("Local API for scripts and AI assistants") { CheckOnClick = true };
+        apiItem.Click += (_, _) => { cfg.ApiEnabled = apiItem.Checked; MarkDirty(); StartApi(); };
+        var apiCopy = new ToolStripMenuItem("Copy API address and token");
+        apiCopy.Click += (_, _) =>
+        {
+            Clipboard.SetText($"http://localhost:{cfg.ApiPort}/api/v1/state\nAuthorization: Bearer {cfg.ApiToken}");
+            tray.ShowBalloonTip(1500, "GlowForge", "API address and token copied", ToolTipIcon.None);
+        };
+        m.Opening += (_, _) => { apiItem.Checked = cfg.ApiEnabled; apiCopy.Visible = cfg.ApiEnabled && api != null; };
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, test, useOrgb, address, folder, new ToolStripSeparator(), cs2, new ToolStripSeparator(), keys });
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, test, useOrgb, address, folder, new ToolStripSeparator(), cs2, apiItem, apiCopy, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }
@@ -1196,10 +1207,57 @@ sealed class MainForm : Form
     }
 
     bool shutDown;
+    // ---------------- local API ----------------
+
+    LocalApi api;
+
+    void StartApi()
+    {
+        api?.Dispose(); api = null;
+        if (!cfg.ApiEnabled) return;
+        if (string.IsNullOrEmpty(cfg.ApiToken)) { cfg.ApiToken = LocalApi.NewToken(); MarkDirty(); }
+        api = new LocalApi(this, fans, cfg.ApiPort, cfg.ApiToken);
+        if (!api.Start()) Dialog.Okay(this, "Local API", $"The API couldn't start on port {cfg.ApiPort}: {api.Error}", "OK");
+    }
+
+    T OnUi<T>(Func<T> f) => InvokeRequired ? (T)Invoke(f) : f();
+    void OnUi(Action f) { if (InvokeRequired) Invoke(f); else f(); }
+
+    JsonObject IApiHost.State() => OnUi(() =>
+    {
+        var devs = new JsonArray();
+        lock (eng.Sync) foreach (var d in eng.Devices) devs.Add(new JsonObject { ["name"] = d.ShortName ?? d.Name, ["type"] = d.TypeName, ["leds"] = d.LedNames.Count });
+        var profs = new JsonArray();
+        foreach (var p in cfg.Profiles) profs.Add(p.Name);
+        return new JsonObject
+        {
+            ["profile"] = eng.Active.Name,
+            ["profiles"] = profs,
+            ["chosenBy"] = autoSwitched ? autoWhy : "you",
+            ["paused"] = eng.Paused,
+            ["brightness"] = Math.Round(cfg.Brightness * 100),
+            ["brightnessNow"] = Math.Round((float.IsNaN(eng.BrightnessOverride) ? cfg.Brightness : eng.BrightnessOverride) * 100),
+            ["devices"] = devs,
+        };
+    });
+
+    string IApiHost.SetProfile(string name) => OnUi(() =>
+    {
+        var p = cfg.Profiles.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (p == null) return $"There's no profile called \u201C{name}\u201D.";
+        SetProfile(p, manual: true);
+        return null;
+    });
+
+    void IApiHost.SetBrightness(float percent) => OnUi(() => brightBar.Value = (int)Math.Round(percent));
+    void IApiHost.SetPaused(bool paused) => OnUi(() => pauseBox.Checked = paused);
+    void IApiHost.NextProfile() => OnUi(NextProfile);
+
     void Shutdown()
     {
         if (shutDown) return;
         shutDown = true;
+        api?.Dispose();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionEnding -= OnSessionEnding;
         fans.Dispose();

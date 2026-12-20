@@ -12,6 +12,7 @@ static class Program
             if (args[guard] == "--fan-guard") Engine.FanGuard.Guard(pid); else Engine.FanGuard.Launch(args[guard + 1]);
             return;
         }
+        if (args.Contains("--mcp")) { Engine.McpBridge.Run(); return; }
         if (args.Contains("--exit")) { UI.MainForm.AskRunningCopyToExit(); return; }
         using var mutex = new Mutex(true, "GlowForge_SingleInstance", out bool first);
         // "Restart as administrator": the old copy is still closing, so wait for it instead of quitting
