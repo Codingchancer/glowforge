@@ -209,6 +209,9 @@ public sealed class AudioInput : IDisposable
 public sealed class ScreenInput : IDisposable
 {
     public const int W = 64, H = 36;
+    DuplicationCapture dupl;
+    long dupRetry;
+    public static volatile string Method = "";
     readonly Rgba[] px = new Rgba[W * H];
     readonly object l = new();
     long wantedUntil;
@@ -230,7 +233,26 @@ public sealed class ScreenInput : IDisposable
         IntPtr mdc = IntPtr.Zero, dib = IntPtr.Zero, bits = IntPtr.Zero;
         while (run)
         {
-            if (Environment.TickCount64 > wantedUntil) { Thread.Sleep(200); continue; }
+            if (Environment.TickCount64 > wantedUntil)
+            {
+                // nobody watches: let go of the duplication so the GPU and games aren't touched
+                dupl?.Dispose(); dupl = null;
+                Thread.Sleep(200); continue;
+            }
+            if (dupl == null && Environment.TickCount64 >= dupRetry)
+            {
+                dupl = DuplicationCapture.TryCreate();
+                if (dupl == null) dupRetry = Environment.TickCount64 + 5000;
+            }
+            if (dupl != null)
+            {
+                bool ok;
+                lock (l) { try { ok = dupl.Grab(px, W, H); } catch { ok = false; } }
+                if (ok) { Method = "Desktop Duplication"; Thread.Sleep(16); continue; }
+                dupl.Dispose(); dupl = null;
+                dupRetry = Environment.TickCount64 + 1000;
+            }
+            Method = "GDI";
             try
             {
                 IntPtr sdc = GetDC(IntPtr.Zero);
@@ -257,6 +279,7 @@ public sealed class ScreenInput : IDisposable
             catch { }
             Thread.Sleep(33);
         }
+        dupl?.Dispose(); dupl = null;
         if (dib != IntPtr.Zero) DeleteObject(dib);
         if (mdc != IntPtr.Zero) DeleteDC(mdc);
     }
