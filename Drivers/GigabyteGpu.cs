@@ -14,7 +14,8 @@ public sealed class GigabyteGpuDriver : IRgbDriver
 {
     public string Name => "Gigabyte GPU (NVAPI)";
     public bool AlwaysSend => true;
-    public void ResetThrottle() { nextSend = 0; }
+    public void ResetThrottle() { nextSend = 0; force = true; }
+    bool force;
 
     const uint Rtx4070Super = 0x278310DE;
     static readonly (ushort sub, string name)[] Cards =
@@ -86,7 +87,7 @@ public sealed class GigabyteGpuDriver : IRgbDriver
         if (gpu == IntPtr.Zero) return false;
         // a full-screen game is in front: NVAPI I2C traffic is a known cause of stutter, so the card keeps its colour
         // until the game is closed or minimised (the newest colour goes out then)
-        if (GameMode.Active && !first) return false;
+        if (GameMode.Active && !first && !force) return false;
         long now = Environment.TickCount64;
         if (now < nextSend) return false;   // I2C is slow: at most ~12 updates a second
         nextSend = now + 80;
@@ -94,6 +95,7 @@ public sealed class GigabyteGpuDriver : IRgbDriver
         for (int z = 0; z < Zones; z++) changed |= colors[z] != last[z];
         if (!changed) return false;
         first = false;
+        force = false;
         Array.Copy(colors, last, Zones);
 
         // static mode once, then only the colour: both exactly 4 bytes (see the note at the top)

@@ -17,6 +17,8 @@ public interface IRgbDriver
     void Flush() { }
     // before sleep or exit: a driver that queues its writes sends what's still waiting, for at most `ms`
     void Drain(int ms) { }
+    // before the last frame (exit, sleep): the next Send goes out at once, past the driver's own pacing and game mode
+    void ResetThrottle() { }
     void Close();
 }
 

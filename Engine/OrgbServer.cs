@@ -219,11 +219,13 @@ public sealed class OrgbServer : IDisposable
             if (proto >= 4) bw.Write((ushort)0);        // no segments
         }
 
-        bw.Write((ushort)d.LedCount);
-        for (int i = 0; i < d.LedCount; i++) { Str(d.LedNames[i]); bw.Write((uint)i); }
+        var names = d.LedNames.ToArray();   // a copy: the list can change while a scan runs
+        int count = names.Length;
+        bw.Write((ushort)count);
+        for (int i = 0; i < count; i++) { Str(names[i]); bw.Write((uint)i); }
         var cols = d.External ?? d.Out;
-        bw.Write((ushort)d.LedCount);
-        for (int i = 0; i < d.LedCount; i++) bw.Write(i < cols.Length ? cols[i] : 0u);
+        bw.Write((ushort)count);
+        for (int i = 0; i < count; i++) bw.Write(i < cols.Length ? cols[i] : 0u);
 
         bw.Flush();
         var data = w.ToArray();

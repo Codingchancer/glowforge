@@ -280,7 +280,7 @@ public sealed class GameInput : IDisposable
         }) { Timeout = TimeSpan.FromSeconds(1) };
         while (run)
         {
-            if (Environment.TickCount64 > wantUntil || Process.GetProcessesByName("League of Legends").Length == 0) { Thread.Sleep(2000); continue; }
+            if (Environment.TickCount64 > wantUntil || !Running("League of Legends")) { Thread.Sleep(2000); continue; }
             try
             {
                 var json = http.GetStringAsync("https://127.0.0.1:2999/liveclientdata/allgamedata").GetAwaiter().GetResult();
@@ -289,6 +289,14 @@ public sealed class GameInput : IDisposable
             catch { }
             Thread.Sleep(250);
         }
+    }
+
+    // the Process objects hold handles: released at once instead of waiting for the GC (this runs 4 times a second)
+    static bool Running(string name)
+    {
+        var ps = Process.GetProcessesByName(name);
+        foreach (var p in ps) p.Dispose();
+        return ps.Length > 0;
     }
 
     public void ParseLol(string json)

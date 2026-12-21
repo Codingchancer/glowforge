@@ -56,9 +56,10 @@ public sealed class ChromaDriver : IRgbDriver
     public List<RgbDevice> Detect(AppConfig cfg)
     {
         var list = new List<RgbDevice>();
-        var auto = cfg.ChromaAuto ? Plugged().Where(p => !cfg.Chroma.Contains(p.Kind)).ToList() : new();
+        var plugged = Plugged();   // one look at the USB devices per scan
+        var auto = cfg.ChromaAuto ? plugged.Where(p => !cfg.Chroma.Contains(p.Kind)).ToList() : new();
         AutoKinds = auto.Select(a => a.Kind).ToArray();
-        lock (autoNames) { autoNames.Clear(); foreach (var a in Plugged()) autoNames[a.Kind] = a.Name; }
+        lock (autoNames) { autoNames.Clear(); foreach (var a in plugged) autoNames[a.Kind] = a.Name; }
         var want = Kinds.Where(k => cfg.Chroma.Contains(k.Kind) || AutoKinds.Contains(k.Kind)).ToList();
         if (want.Count == 0) return list;
         foreach (var a in auto) DevLog.Write($"Razer Chroma: {a.Name} is plugged in, lighting it through Razer Synapse");

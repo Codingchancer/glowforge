@@ -7,6 +7,9 @@ namespace GlowForge.Engine;
 // closes them when it starts, at every device scan and every 15 s after: a polite close first, then end the process.
 // The SignalRGB service is stopped (as admin) but not disabled. The maker apps GlowForge now works through
 // (Razer Synapse, SteelSeries GG, Logitech G HUB) are never touched, and OpenRGB is left alone while GlowForge uses it.
+// Fan-only apps (FanControl, SIV) are closed only while GlowForge has a fan on its own curve or fixed speed: with
+// every fan on the BIOS curve there's nothing to fight over, and GlowForge's fan control steps aside by itself while
+// one of them runs (FanService.ConflictingFanApp).
 public static class Conflicts
 {
     public static readonly (string Proc, string Name)[] Apps =
@@ -15,6 +18,7 @@ public static class Conflicts
         ("iCUE", "iCUE"), ("RGBFusion", "RGB Fusion"), ("GigabyteControlCenter", "Gigabyte Control Center"),
         ("OpenRGB", "OpenRGB"), ("FanControl", "FanControl"), ("SIV64X", "SIV"),
     };
+    static readonly HashSet<string> FanOnly = new(StringComparer.OrdinalIgnoreCase) { "FanControl", "SIV64X" };
     static readonly (string Service, string Name)[] Services = { ("SignalRgb.Service", "SignalRGB"), ("SignalRgbService", "SignalRGB") };
 
     // Closes what's running. Returns what was closed and what couldn't be, for the status line; null if nothing ran.
@@ -32,8 +36,12 @@ public static class Conflicts
             if (admin && Sc($"stop \"{svc}\"") == 0) closed.Add(name); else failed.Add(name + " (its service needs administrator rights to stop)");
         }
 
+        bool fansInUse;
+        lock (cfg) fansInUse = cfg.Fans.Values.Any(f => f != null && f.Mode != "BIOS");
+
         foreach (var (proc, name) in Apps)
         {
+            if (FanOnly.Contains(proc) && !fansInUse) continue;  // GlowForge drives no fan: nothing to fight over
             if (proc == "OpenRGB" && cfg.UseOpenRgb) continue;   // GlowForge talks to it
             if (proc == "iCUE" && cfg.Icue) continue;            // GlowForge goes through its SDK
             Process[] ps;

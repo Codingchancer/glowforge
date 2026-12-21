@@ -1207,6 +1207,7 @@ sealed class MainForm : Form, IApiHost
     long nextUpdateCheck = Environment.TickCount64 + 60_000;   // a minute after start, then every 6 hours
     Updater.Release pendingUpdate;                             // newer release waiting (Auto: for the game to end; Ask: for a yes)
     bool updating, askedForUpdate;
+    string declinedTag;                                        // answered "no" to this release: not installed by itself this session
 
     void UpdateTick()
     {
@@ -1247,8 +1248,9 @@ sealed class MainForm : Form, IApiHost
             if (manual) Dialog.Okay(this, "Updates", $"Release {r.Tag} is already installed, but its program says version {Updater.Current}. It was probably built without -Version {r.Version}; it won't be installed again.", "OK");
             return;
         }
-        pendingUpdate = r;
         if (manual) { InstallUpdate(r, true); return; }
+        if (r.Tag == declinedTag) return;
+        pendingUpdate = r;
         if (cfg.Updates == "Ask" && !askedForUpdate)
         {
             askedForUpdate = true;
@@ -1259,7 +1261,13 @@ sealed class MainForm : Form, IApiHost
     async void InstallUpdate(Updater.Release r, bool ask)
     {
         if (updating) return;
-        if (ask && !Dialog.Confirm(this, "Update GlowForge", $"Install GlowForge {r.Version}? It closes for a few seconds (fans go back to the BIOS meanwhile) and starts again on the new version. Your settings stay.", "Install")) return;
+        if (ask && !Dialog.Confirm(this, "Update GlowForge", $"Install GlowForge {r.Version}? It closes for a few seconds (fans go back to the BIOS meanwhile) and starts again on the new version. Your settings stay.", "Install"))
+        {
+            // "no" holds: in Auto mode the next tick would otherwise install it anyway
+            declinedTag = r.Tag;
+            pendingUpdate = null;
+            return;
+        }
         updating = true;
         tray.ShowBalloonTip(5000, "GlowForge update", $"Downloading version {r.Version}…", ToolTipIcon.Info);
         try

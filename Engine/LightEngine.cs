@@ -725,8 +725,7 @@ public sealed class LightEngine : IDisposable
                 try
                 {
                     var off = new uint[d.LedCount];
-                    if (d.Driver is Drivers.GigabyteGpuDriver g) g.ResetThrottle();
-                    if (d.Driver is Drivers.GigabyteFusion2Driver f) f.ResetThrottle();
+                    d.Driver?.ResetThrottle();
                     if (d.Driver != null)
                     {
                         // Chroma takes ~30 updates a second for all devices together: its next device waits a moment

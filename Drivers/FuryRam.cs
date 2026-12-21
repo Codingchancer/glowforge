@@ -130,6 +130,18 @@ public sealed class FuryRamDriver : IRgbDriver
     int gap;
     int cleanFrames;
     long applyDone;   // the controller wants ~10 ms after the closing write before the next transaction
+    bool force;
+
+    // exit or sleep: the black frame must not be held back by the ~60 fps pacing (the last frame went out moments
+    // ago, so it nearly always would be) or by game mode, or the sticks stay lit after GlowForge has closed
+    public void ResetThrottle()
+    {
+        nextSend = 0;
+        long wait = applyDone - Environment.TickCount64;
+        if (wait > 0) Thread.Sleep((int)Math.Min(wait, 10));
+        applyDone = 0;
+        force = true;
+    }
 
     void Put(int slot, byte reg, byte val)
     {
@@ -163,7 +175,7 @@ public sealed class FuryRamDriver : IRgbDriver
     public bool Send(RgbDevice d, uint[] colors)
     {
         if (d != dev || bus == null) return false;
-        if (sentOnce && GameMode.Active) return false;          // no SMBus traffic while a game is in front
+        if (sentOnce && GameMode.Active && !force) return false;   // no SMBus traffic while a game is in front
         long now = Environment.TickCount64;
         if (now < nextSend || now < applyDone) return false;
         nextSend = now + 16;                                    // at most ~60 frames a second
@@ -204,6 +216,7 @@ public sealed class FuryRamDriver : IRgbDriver
         All(RegApply, End);
         applyDone = Environment.TickCount64 + 10;
         sentOnce = true;
+        force = false;
         if (gap > 0 && ++cleanFrames >= 300) { gap--; cleanFrames = 0; }
         return true;
     }
