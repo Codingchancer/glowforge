@@ -142,6 +142,14 @@ public sealed class LightEngine : IDisposable
             catch (Exception ex) { DevLog.Write($"{drv.Name}: scan failed: {ex.Message}"); try { drv.Close(); } catch { } }
         }
         DevLog.Write($"scan: {list.Count} device(s): {string.Join(", ", list.Select(d => d.Name))}");
+        // Lian Li controllers have no lighting driver here yet: name them in the log so a missing one can be added
+        try
+        {
+            foreach (var h in Drivers.HidDevice.Enumerate(0x0CF2).GroupBy(h => h.Pid).Select(g => g.First()))
+                DevLog.Write($"Lian Li USB device {h.Vid:X4}:{h.Pid:X4} \"{h.Product}\": no lighting driver for it yet" +
+                             (Config.FanHubs ? "" : " (its fan speeds: Settings › Add devices › Fan hubs and AIO coolers)"));
+        }
+        catch { }
 
         string orgb = "";
         if (Config.UseOpenRgb)

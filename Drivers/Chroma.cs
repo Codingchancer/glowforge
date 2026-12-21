@@ -31,11 +31,37 @@ public sealed class ChromaDriver : IRgbDriver
     readonly Dictionary<RgbDevice, (string Kind, string Effect, int Rows, int Cols, uint[] Last)> devs = new();
     long nextBeat, nextSend;
 
+    // Razer-made products that Synapse lights through Chroma Link (cases and other "Chroma Link" products get the
+    // SDK's 5 virtual LEDs; the first is the colour of the whole product). USB product id, kind, name.
+    static readonly (ushort Pid, string Kind, string Name)[] AutoProducts =
+    {
+        (0x0F13, "chromalink", "Lian Li O11 Dynamic Razer Edition"),
+    };
+
+    // kinds switched on by themselves because such a product is plugged in and the user hasn't set them in
+    // Settings (shown ticked there); with the product's name
+    public static volatile string[] AutoKinds = Array.Empty<string>();
+    static readonly Dictionary<string, string> autoNames = new();
+
+    static List<(string Kind, string Name)> Plugged()
+    {
+        try
+        {
+            var pids = HidDevice.Enumerate(0x1532).Select(h => h.Pid).ToHashSet();
+            return AutoProducts.Where(p => pids.Contains(p.Pid)).Select(p => (p.Kind, p.Name)).ToList();
+        }
+        catch { return new(); }
+    }
+
     public List<RgbDevice> Detect(AppConfig cfg)
     {
         var list = new List<RgbDevice>();
-        var want = Kinds.Where(k => cfg.Chroma.Contains(k.Kind)).ToList();
+        var auto = cfg.ChromaAuto ? Plugged().Where(p => !cfg.Chroma.Contains(p.Kind)).ToList() : new();
+        AutoKinds = auto.Select(a => a.Kind).ToArray();
+        lock (autoNames) { autoNames.Clear(); foreach (var a in Plugged()) autoNames[a.Kind] = a.Name; }
+        var want = Kinds.Where(k => cfg.Chroma.Contains(k.Kind) || AutoKinds.Contains(k.Kind)).ToList();
         if (want.Count == 0) return list;
+        foreach (var a in auto) DevLog.Write($"Razer Chroma: {a.Name} is plugged in, lighting it through Razer Synapse");
         try
         {
             var info = new
@@ -55,7 +81,9 @@ public sealed class ChromaDriver : IRgbDriver
 
         foreach (var k in want)
         {
-            var d = new RgbDevice { Type = k.Type, Name = k.Name + " (Chroma)", ShortName = k.Name, Vendor = "Razer", Location = "chroma:" + k.Kind, Port = "Chroma SDK", Driver = this };
+            string named;
+            lock (autoNames) autoNames.TryGetValue(k.Kind, out named);
+            var d = new RgbDevice { Type = k.Type, Name = (named ?? k.Name) + " (Chroma)", ShortName = named ?? k.Name, Vendor = "Razer", Location = "chroma:" + k.Kind, Port = "Chroma SDK", Driver = this };
             int n = k.Rows * k.Cols;
             var matrix = new uint[n];
             for (int i = 0; i < n; i++) matrix[i] = (uint)i;

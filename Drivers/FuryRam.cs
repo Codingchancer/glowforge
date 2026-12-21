@@ -16,11 +16,14 @@ namespace GlowForge.Drivers;
 // controller's registers: a transaction is opened with 0x08 = 0x53 and applied with 0x08 = 0x44; register
 // 0x09 is the mode (0x10 = direct colours); LED n's red, green and blue are registers 0x50 + 3n, 0x51 + 3n,
 // 0x52 + 3n; 0x20 is brightness (0..100); 0x27 the number of sticks (at most 4); 0x0B the stick's index
-// for synced effects. The controller wants about 10 ms after each register write.
+// for synced effects. The controller wants about 10 ms after a transaction is applied; the writes in between
+// are paced by how fast it accepts them (see Put).
 public sealed class FuryRamDriver : IRgbDriver
 {
     public string Name => "Kingston FURY RAM";
-    public bool AlwaysSend => false;
+    // called every frame: Send skips unchanged frames itself (the register cache), and a frame held back by the
+    // pacing is still sent later instead of being taken as already shown
+    public bool AlwaysSend => true;
 
     const byte Base = 0x60, RegApply = 0x08, Begin = 0x53, End = 0x44, RegMode = 0x09, RegIndex = 0x0B,
                RegBright = 0x20, RegSlots = 0x27, RegRed = 0x50, ModeDirect = 0x10;
@@ -121,26 +124,40 @@ public sealed class FuryRamDriver : IRgbDriver
         return false;
     }
 
-    // one register on every stick, only where it changes; 10 ms for the controller afterwards
+    // Pause between register writes inside a transaction. It starts at none (the registers are only latched by
+    // the closing 0x44), grows by 1 ms whenever the controller misses a write and shrinks again after a long run
+    // of clean frames, so each kit settles at the fastest pace it keeps up with.
+    int gap;
+    int cleanFrames;
+    long applyDone;   // the controller wants ~10 ms after the closing write before the next transaction
+
+    void Put(int slot, byte reg, byte val)
+    {
+        if (gap > 0) Thread.Sleep(gap);
+        byte addr = (byte)(Base + slot);
+        if (bus.i2c_smbus_write_byte_data(addr, reg, val) >= 0) return;
+        // missed: slow down (300 clean frames bring the pace back), then retry
+        gap = Math.Min(gap + 1, 10);
+        cleanFrames = -1;
+        Thread.Sleep(10);
+        if (!Write(bus, addr, reg, val)) throw new IOException($"RAM slot {slot + 1} stopped answering");
+    }
+
+    // one register on every stick, only where it changes
     void Set(byte reg, Func<int, byte> value)
     {
-        bool wrote = false;
         for (int s = 0; s < slots.Count; s++)
         {
             byte v = value(s);
             if (cache.TryGetValue((s, reg), out byte had) && had == v) continue;
-            if (!Write(bus, (byte)(Base + slots[s]), reg, v)) throw new IOException($"RAM slot {slots[s] + 1} stopped answering");
+            Put(slots[s], reg, v);
             cache[(s, reg)] = v;
-            wrote = true;
         }
-        if (wrote) Thread.Sleep(10);
     }
 
     void All(byte reg, byte val)
     {
-        foreach (int slot in slots)
-            if (!Write(bus, (byte)(Base + slot), reg, val)) throw new IOException($"RAM slot {slot + 1} stopped answering");
-        Thread.Sleep(10);
+        foreach (int slot in slots) Put(slot, reg, val);
     }
 
     public bool Send(RgbDevice d, uint[] colors)
@@ -148,15 +165,29 @@ public sealed class FuryRamDriver : IRgbDriver
         if (d != dev || bus == null) return false;
         if (sentOnce && GameMode.Active) return false;          // no SMBus traffic while a game is in front
         long now = Environment.TickCount64;
-        if (now < nextSend) return false;
-        nextSend = now + 100;
+        if (now < nextSend || now < applyDone) return false;
+        nextSend = now + 16;                                    // at most ~60 frames a second
+        // nothing changed since the last frame: no SMBus traffic at all
+        bool any = !sentOnce;
+        for (int s = 0; s < slots.Count && !any; s++)
+            for (int i = 0; i < LedsPerStick && !any; i++)
+            {
+                int at = s * LedsPerStick + i;
+                uint c = at < colors.Length ? colors[at] : 0;
+                any = !cache.TryGetValue((s, (byte)(RegRed + 3 * i)), out byte r) || r != DriverHelp.R(c)
+                   || !cache.TryGetValue((s, (byte)(RegRed + 3 * i + 1)), out byte g) || g != DriverHelp.G(c)
+                   || !cache.TryGetValue((s, (byte)(RegRed + 3 * i + 2)), out byte b) || b != DriverHelp.B(c);
+            }
+        if (!any) return false;
         if (!sentOnce)
         {
             // index 0 on every stick: each one shows its own colours, no synced hardware effect
             All(RegApply, Begin);
-            foreach (int slot in slots) Write(bus, (byte)(Base + slot), RegIndex, 0);
+            Thread.Sleep(10);
+            foreach (int slot in slots) Put(slot, RegIndex, 0);
             Thread.Sleep(10);
             All(RegApply, End);
+            Thread.Sleep(10);
         }
         All(RegApply, Begin);
         Set(RegMode, _ => ModeDirect);
@@ -171,7 +202,9 @@ public sealed class FuryRamDriver : IRgbDriver
         Set(RegBright, _ => 100);
         Set(RegSlots, _ => (byte)Math.Min(slots.Count, 4));
         All(RegApply, End);
+        applyDone = Environment.TickCount64 + 10;
         sentOnce = true;
+        if (gap > 0 && ++cleanFrames >= 300) { gap--; cleanFrames = 0; }
         return true;
     }
 

@@ -9,7 +9,9 @@ static class Probe
     public static void Run(string[] args)
     {
         var sb = new StringBuilder();
-        foreach (ushort vid in new ushort[] { 0x048D, 0x1B1C, 0x046D })
+        // Gigabyte/ITE, Corsair, Logitech, then Lian Li (UNI hubs, case and fan controllers), Nuvoton (chip in some
+        // Lian Li and other fan/RGB controllers) and NZXT, so a device that isn't found shows up here with its ids
+        foreach (ushort vid in new ushort[] { 0x048D, 0x1B1C, 0x046D, 0x0CF2, 0x0416, 0x1E71 })
             foreach (var d in HidDevice.Enumerate(vid))
                 sb.AppendLine($"HID {d.Vid:X4}:{d.Pid:X4} page {d.UsagePage:X4} usage {d.Usage:X4} in {d.InLen} out {d.OutLen} feat {d.FeatLen} \"{d.Product}\"");
 
