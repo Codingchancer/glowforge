@@ -45,6 +45,14 @@ This file was last brought up to date on **21 Dec 2026, evening** (after PR #2).
 - **LED counter lagged everything:** the IT5702 driver resent every 19-LED packet of a changed device, so each step of the counter sent 16 packets (~64 ms) and the board and the other header waited behind it. `GigabyteFusion2Driver.Send` now sends only the packets whose LEDs changed (each packet carries its own offset). This also cuts USB traffic for effects that change part of a strip.
 - **RAM didn't update at 60 FPS:** `FuryRamDriver` was capped at 10 frames/s and slept 10 ms after every register (36 colour registers per stick, so 0.4 s for a full change). Now: up to 60 frames/s, no frame at all when nothing changed, register writes back to back inside the transaction, ~10 ms kept only after the closing write (without blocking), and a pace that grows 1 ms whenever the controller misses a write and shrinks after 300 clean frames. A rainbow changes all 36 registers per stick on every frame, so the real rate is set by the SMBus (OpenRGB users report the same slowness). Check `devices.log` and the status tooltip's per-device rate.
 - **Lian Li O11 Dynamic Razer Edition not found (brother's PC):** it is a Razer device (`1532:0F13`), not a Lian Li one. Synapse lights it as a Chroma Link product (5 virtual LEDs; the first is the colour of the whole case). `ChromaDriver` now turns Chroma Link on by itself while that case is plugged in (`AppConfig.ChromaAuto`, like `SteelSeriesAuto`), names the device after the case, and Settings shows it ticked; the first click on any Chroma kind keeps what was on and turns the automatic switching off. Needs Synapse running with Chroma apps allowed. A native Razer HID driver would need protocol facts that weren't found (OpenRGB and openrazer have no confirmed entry).
+- **Deep check (21 Dec 2026, evening), fixed:**
+  - Fan guard covered only the first Super I/O chip, while headers on a second chip (common on AM5 boards) were marked guarded. After a hard kill those fans kept GlowForge's speed. `fans.restore.json` is now a list, one entry per chip (old single-chip files still read); a header whose chip LHM's internals can't be read is no longer counted as guarded.
+  - IT5711 boards have a third ARGB header that was never driven. D_LED3: direct packets `0x62`, byte order from the `0x61` reply at bytes 4..7, strip-mode bit `0x08` (sent as `0x32 0x0B`). No `0x34` count for it: Settings or Count (default 60). Protocol facts from a public IT5711 write-up (ClosedRGB PR 6), no code copied. **Not tried on a 5711 board yet.**
+  - `HidDevice.SetFeatures` waited forever on a controller that stopped answering; it now cancels after ~1 s.
+- **Deep check, still open:**
+  - IT5711 onboard LEDs: the same write-up says Gigabyte's software leaves the onboard strips in direct mode (packets `0x64`/`0x65`, byte order from `0x61` slots 3–5), where the `0x20`/`0x28` effect packets GlowForge sends are ignored. If the brother's board LEDs don't follow, that's why.
+  - "Close apps that fight GlowForge" (on by default) closes FanControl every 15 s. The brother has FanControl installed: if he relies on it, his fans go back to the BIOS whenever GlowForge runs.
+  - The fan chips on the B850 (Super I/O model) and whether LHM 0.9.6 supports them are unknown: read `fans.log` on his PC.
 - **Lian Li USB devices in general:** GlowForge has no Lian Li lighting driver; the UNI hub driver only does fan speeds and is off by default. Each scan now writes every Lian Li USB device (VID `0CF2`) to `devices.log`, and `--probe` lists HID devices from Lian Li (`0CF2`), Nuvoton (`0416`) and NZXT (`1E71`) too. **Next:** get the model and the probe line from the user, then write a driver for it.
 
 
@@ -164,7 +172,7 @@ On another PC, run `--probe` first and add drivers for what it lists.
 |---|---|---|
 | Windows | 11 Pro 10.0.26300 | |
 | Motherboard | Gigabyte B850 GAMING WIFI6, BIOS F8. RGB chip ITE `048D:5711` | `Drivers/GigabyteFusion2.cs` (5711 is in its list) |
-| ARGB | 6 unbranded ARGB fans (Temu); which header and how many LEDs unknown (use Devices › Count) | |
+| ARGB | 3 ARGB headers (D_LED1–3) and 1 12 V RGB header. 6 unbranded ARGB fans (Temu); which header and how many LEDs unknown (use Settings › Test ARGB headers, then Devices › Count) | D_LED3 since 21 Dec |
 | CPU / cooler | Ryzen 7 7800X3D; Arctic 360 mm AIO, **no RGB** | |
 | GPU | ASUS RTX 5070 (`10DE:2F04`, subsystem `1043:89E6`), **no RGB**; the Gigabyte GPU driver leaves it alone | |
 | RAM | Kingston FURY `KF556C40…` 32 GB, 1 stick, lit | `Drivers/FuryRam.cs` |

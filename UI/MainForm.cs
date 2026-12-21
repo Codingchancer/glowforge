@@ -489,10 +489,10 @@ sealed class MainForm : Form, IApiHost
         argb.Click += (_, _) =>
         {
             var cur = cfg.ArgbLeds ?? new[] { 0, 0 };
-            var v = Dialog.Ask(this, "ARGB LED counts", $"{cur[0]}, {cur[1]}", message: "LEDs on D_LED1 and D_LED2, separated by a comma. 0 = detect.");
+            var v = Dialog.Ask(this, "ARGB LED counts", string.Join(", ", cur.Length >= 2 ? cur : new[] { cur.ElementAtOrDefault(0), 0 }), message: "LEDs on D_LED1, D_LED2 and (on boards that have it) D_LED3, separated by commas. 0 = detect.");
             if (v == null) return;
             var parts = v.Split(',', ';', ' ').Where(s => s.Length > 0).Select(s => int.TryParse(s, out int n) ? Math.Clamp(n, 0, 1024) : 0).ToArray();
-            cfg.ArgbLeds = new[] { parts.ElementAtOrDefault(0), parts.ElementAtOrDefault(1) };
+            cfg.ArgbLeds = parts.Length > 2 ? new[] { parts[0], parts[1], parts[2] } : new[] { parts.ElementAtOrDefault(0), parts.ElementAtOrDefault(1) };
             MarkDirty();
             eng.Reconnect();
         };
@@ -542,7 +542,7 @@ sealed class MainForm : Form, IApiHost
             MarkDirty();
             eng.Reconnect();
         };
-        var test = new ToolStripMenuItem("Test ARGB headers (D_LED1 red, D_LED2 blue)") { CheckOnClick = true };
+        var test = new ToolStripMenuItem("Test ARGB headers (D_LED1 red, D_LED2 blue, D_LED3 green)") { CheckOnClick = true };
         test.Click += (_, _) => { eng.TestHeaders = test.Checked; eng.Touch(); };
         m.Opening += (_, _) => test.Checked = eng.TestHeaders;
         var useOrgb = new ToolStripMenuItem("Also use OpenRGB (for other devices)") { CheckOnClick = true };

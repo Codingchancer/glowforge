@@ -102,8 +102,20 @@ public sealed class HidDevice : IDisposable
                 if (Marshal.GetLastWin32Error() == 997) pending[i] = true;
                 else { ok = false; break; }
             }
+            // a controller that stops answering must not hang the sender thread: give each report a second, then cancel it
+            long until = Environment.TickCount64 + 1000 + 50L * n;
             for (int i = 0; i < n; i++)
-                if (pending[i] && !GetOverlappedResult(h, (NativeOverlapped*)ovs[i], out _, true)) ok = false;
+            {
+                if (!pending[i]) continue;
+                uint wait = (uint)Math.Max(0, until - Environment.TickCount64);
+                if (WaitForSingleObject(evs[i], wait) != 0)
+                {
+                    CancelIoEx(h, (NativeOverlapped*)ovs[i]);
+                    GetOverlappedResult(h, (NativeOverlapped*)ovs[i], out _, true);   // returns at once after the cancel
+                    ok = false;
+                }
+                else if (!GetOverlappedResult(h, (NativeOverlapped*)ovs[i], out _, false)) ok = false;
+            }
         }
         finally
         {

@@ -20,11 +20,12 @@ public interface IFanPort
 sealed class LhmFanPort : IFanPort
 {
     readonly ISensor control, fan;
-    public LhmFanPort(ISensor control, ISensor fan) { this.control = control; this.fan = fan; }
+    readonly bool guarded;
+    public LhmFanPort(ISensor control, ISensor fan, bool guarded = true) { this.control = control; this.fan = fan; this.guarded = guarded; }
     public float? Rpm => fan?.Value;
     public float? Percent => control.Value;
     public bool InSoftware => control.Control.ControlMode == ControlMode.Software;
-    public bool Guarded => true;
+    public bool Guarded => guarded;   // false when the fan guard can't read this chip's saved BIOS values
     public void SetSoftware(float pct) => control.Control.SetSoftware(pct);
     public void SetDefault() => control.Control.SetDefault();
     public string RpmName => fan?.Name;

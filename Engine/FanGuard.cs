@@ -107,23 +107,30 @@ static class FanGuard
         return (ec, f);
     }
 
-    // Writes fans.restore.json, or deletes it when no header is under software control any more. Returns false if it couldn't.
-    public static bool Save(object chip)
+    // Writes fans.restore.json with every fan chip that has a header under software control (many AM5 boards have
+    // two Super I/O chips, e.g. Gigabyte's IT8696E + IT87952E), or deletes it when none has. Returns false if it couldn't.
+    public static bool Save(IReadOnlyList<object> chips)
     {
-        if (chip == null) return false;
+        if (chips == null || chips.Count == 0) return false;
         try
         {
-            if (!Dirty(chip).Any(x => x)) { File.Delete(FilePath); return true; }
-            var s = new Saved { Pid = Environment.ProcessId, BootUtc = BootUtc, Chip = ChipName(chip) };
-            foreach (var f in StateFields(chip))
-                if (f.GetValue(chip) is bool[] b) s.Bools[f.Name] = b;
-                else if (f.GetValue(chip) is byte[] y) s.Bytes[f.Name] = y;
-            var (ec, init) = Ec(chip);
-            if (init != null) s.EcEnabled = (bool?)init.GetValue(ec);
+            var list = new List<Saved>();
+            foreach (var chip in chips)
+            {
+                if (!Dirty(chip).Any(x => x)) continue;
+                var s = new Saved { Pid = Environment.ProcessId, BootUtc = BootUtc, Chip = ChipName(chip) };
+                foreach (var f in StateFields(chip))
+                    if (f.GetValue(chip) is bool[] b) s.Bools[f.Name] = b;
+                    else if (f.GetValue(chip) is byte[] y) s.Bytes[f.Name] = y;
+                var (ec, init) = Ec(chip);
+                if (init != null) s.EcEnabled = (bool?)init.GetValue(ec);
+                list.Add(s);
+            }
+            if (list.Count == 0) { File.Delete(FilePath); return true; }
             var tmp = FilePath + ".tmp";
             using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(fs, s, Opts);
+                JsonSerializer.Serialize(fs, list, Opts);
                 fs.Flush(true);
             }
             File.Move(tmp, FilePath, true);
@@ -136,7 +143,14 @@ static class FanGuard
 
     // Asks the chip to restore every header that is still marked as changed. LHM silently skips a write when the
     // bus is busy, so this checks the marks and tries again. Returns true when the BIOS has everything back.
-    public static bool RestoreChip(object chip)
+    public static bool RestoreChips(IReadOnlyList<object> chips)
+    {
+        bool ok = true;
+        foreach (var chip in chips ?? Array.Empty<object>()) ok &= RestoreChip(chip);
+        return ok;
+    }
+
+    static bool RestoreChip(object chip)
     {
         if (chip == null) return true;
         var set = chip.GetType().GetMethod("SetControl", Any, new[] { typeof(int), typeof(byte?) });
@@ -154,33 +168,55 @@ static class FanGuard
     // Puts back what an earlier GlowForge left behind, if anything. Returns a line for fans.log, or null.
     public static string RestoreLeftover(Computer pc)
     {
-        Saved s;
+        List<Saved> saved;
         try
         {
             if (!File.Exists(FilePath)) return null;
-            s = JsonSerializer.Deserialize<Saved>(File.ReadAllText(FilePath), Opts);
+            string json = File.ReadAllText(FilePath);
+            // one entry per chip; files from before that held a single chip
+            saved = json.TrimStart().StartsWith("[") ? JsonSerializer.Deserialize<List<Saved>>(json, Opts)
+                  : new List<Saved> { JsonSerializer.Deserialize<Saved>(json, Opts) };
         }
         catch (Exception ex) { return "couldn't read fans.restore.json: " + ex.Message; }
+        saved = saved?.Where(x => x != null).ToList();
         // the PC restarted since: the BIOS has already set up the fans itself
-        if (s == null || Math.Abs((BootUtc - s.BootUtc).TotalSeconds) > 60) { TryDelete(); return "fans.restore.json is from before a restart, ignored"; }
+        if (saved == null || saved.Count == 0 || saved.Any(s => Math.Abs((BootUtc - s.BootUtc).TotalSeconds) > 60)) { TryDelete(); return "fans.restore.json is from before a restart, ignored"; }
 
-        foreach (var h in FanService.All(pc.Hardware))
+        var notes = new List<string>();
+        bool all = true;
+        var used = new HashSet<object>();
+        foreach (var s in saved)
         {
-            if (h.HardwareType != HardwareType.SuperIO || ChipOf(h) is not { } chip || ChipName(chip) != s.Chip) continue;
-            foreach (var f in StateFields(chip))
+            string note = "fan chip " + s.Chip + " not found, nothing restored";
+            bool ok = false;
+            foreach (var h in FanService.All(pc.Hardware))
             {
-                Array from = s.Bools.TryGetValue(f.Name, out var b) ? b : s.Bytes.TryGetValue(f.Name, out var y) ? y : null;
-                if (f.GetValue(chip) is not Array to || !(to is bool[] or byte[])) continue;
-                if (from == null || from.Length != to.Length || from.GetType() != to.GetType()) return $"fans.restore.json doesn't fit this chip ({f.Name})";
-                Array.Copy(from, to, to.Length);
+                if (h.HardwareType != HardwareType.SuperIO || ChipOf(h) is not { } chip || used.Contains(chip) || ChipName(chip) != s.Chip) continue;
+                used.Add(chip);
+                note = Restore(chip, s, out ok);
+                break;
             }
-            var (ec, init) = Ec(chip);
-            if (init != null && s.EcEnabled != null) init.SetValue(ec, s.EcEnabled);
-            bool ok = RestoreChip(chip);
-            if (ok) TryDelete();
-            return ok ? "fans handed back to the BIOS after GlowForge ended unexpectedly" : "the fan chip didn't accept the BIOS values";
+            all &= ok;
+            notes.Add(note);
         }
-        return "fan chip not found, nothing restored";
+        if (all) TryDelete();
+        return string.Join("; ", notes);
+    }
+
+    static string Restore(object chip, Saved s, out bool ok)
+    {
+        ok = false;
+        foreach (var f in StateFields(chip))
+        {
+            Array from = s.Bools.TryGetValue(f.Name, out var b) ? b : s.Bytes.TryGetValue(f.Name, out var y) ? y : null;
+            if (f.GetValue(chip) is not Array to || !(to is bool[] or byte[])) continue;
+            if (from == null || from.Length != to.Length || from.GetType() != to.GetType()) return $"fans.restore.json doesn't fit {s.Chip} ({f.Name})";
+            Array.Copy(from, to, to.Length);
+        }
+        var (ec, init) = Ec(chip);
+        if (init != null && s.EcEnabled != null) init.SetValue(ec, s.EcEnabled);
+        ok = RestoreChip(chip);
+        return ok ? $"{s.Chip}: fans handed back to the BIOS after GlowForge ended unexpectedly" : $"{s.Chip}: the fan chip didn't accept the BIOS values";
     }
 
     static void TryDelete() { try { File.Delete(FilePath); } catch { } }

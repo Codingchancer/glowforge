@@ -439,7 +439,7 @@ public sealed class LightEngine : IDisposable
         int h = CountHeader, n = CountLeds;
         foreach (var d in Devices)
         {
-            if (d.Zones.Count == 0 || d.Zones[0].Name != (h == 0 ? "D_LED1" : "D_LED2")) continue;
+            if (d.Zones.Count == 0 || HeaderOf(d.Zones[0].Name) != h) continue;
             for (int i = 0; i < d.LedCount; i++)
             {
                 uint c = i == n - 1 ? 0xFFFFFFu : i < n ? 0x00B000u : 0;   // Out is 0xBBGGRR
@@ -449,7 +449,10 @@ public sealed class LightEngine : IDisposable
         }
     }
 
-    // ---- ARGB header test: D_LED1 red, D_LED2 blue, with a white dot walking along each ----
+    // 0 = D_LED1, 1 = D_LED2, 2 = D_LED3 (IT5711 boards), -1 = not an ARGB header
+    public static int HeaderOf(string zone) => zone switch { "D_LED1" => 0, "D_LED2" => 1, "D_LED3" => 2, _ => -1 };
+
+    // ---- ARGB header test: D_LED1 red, D_LED2 blue, D_LED3 green, with a white dot walking along each ----
 
     public volatile bool TestHeaders;
     public string TestInfo = "";
@@ -460,17 +463,17 @@ public sealed class LightEngine : IDisposable
         foreach (var d in Devices)
         {
             string zone = d.Zones.Count > 0 ? d.Zones[0].Name : "";
-            int header = zone == "D_LED1" ? 0 : zone == "D_LED2" ? 1 : -1;
+            int header = HeaderOf(zone);
             int n = d.LedCount;
             int dot = n == 0 ? -1 : (int)(t * 4) % n;   // 4 LEDs a second, easy to follow
-            uint baseCol = header == 0 ? 0x000060u : header == 1 ? 0x600000u : 0;   // dim red / dim blue (Out is 0xBBGGRR)
+            uint baseCol = header switch { 0 => 0x000060u, 1 => 0x600000u, 2 => 0x006000u, _ => 0 };   // dim red / blue / green (Out is 0xBBGGRR)
             for (int i = 0; i < n; i++)
             {
                 uint c = header < 0 ? 0 : i == dot ? 0xFFFFFFu : baseCol;
                 d.Out[i] = c;
                 d.Shown[i] = Color.FromArgb((int)(c & 0xFF), (int)((c >> 8) & 0xFF), (int)((c >> 16) & 0xFF));
             }
-            if (header >= 0) info.Add($"D_LED{header + 1} {(header == 0 ? "red" : "blue")}: {n} LEDs, white dot at {dot + 1}");
+            if (header >= 0) info.Add($"D_LED{header + 1} {header switch { 0 => "red", 1 => "blue", _ => "green" }}: {n} LEDs, white dot at {dot + 1}");
         }
         TestInfo = info.Count == 0 ? "LED test: no ARGB headers found" : "LED test · " + string.Join(" · ", info);
     }
