@@ -23,6 +23,11 @@ sealed class HeadsetPage : DockPanel
     readonly System.Windows.Forms.Timer sendLater = new() { Interval = 120 };
     readonly List<Control> settings = new();
     bool loading;
+    // only the gear that is plugged in gets a card (the other PC has a different headset and mouse)
+    RoundPanel hsCard, msCard;
+    Panel gap;
+    DockPanel row;
+    readonly Label none = new() { Text = "No wireless headset or mouse found. Plug in its USB receiver and it shows up here.\nGlowForge knows the Logitech PRO X 2 headset, Logitech LIGHTSPEED mice and the Razer Viper V3 Pro.", Dock = DockStyle.Top, Height = 60, Tag = "dim", Visible = false };
     public event Action Changed;
 
     public HeadsetPage(Headset headset, Mice mice, AppConfig config)
@@ -49,12 +54,14 @@ sealed class HeadsetPage : DockPanel
         lowWarn.CheckedChanged += (_, _) => { cfg.HeadsetLowWarn = lowWarn.Checked; Changed?.Invoke(); };
 
         // one card per device, the same size side by side: battery on top, that device's settings below a line
-        var row = new DockPanel { Dock = DockStyle.Top, Height = 336, BackColor = Theme.Bg };
-        var hsCard = new RoundPanel { Dock = DockStyle.Left, Padding = new Padding(20, 16, 20, 16) };
-        var msCard = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 16) };
-        row.Resize += (_, _) => hsCard.Width = Math.Max(300, (Math.Min(row.Width, 980) - 14) / 2);
+        row = new DockPanel { Dock = DockStyle.Top, Height = 336, BackColor = Theme.Bg };
+        hsCard = new RoundPanel { Dock = DockStyle.Left, Padding = new Padding(20, 16, 20, 16) };
+        msCard = new RoundPanel { Dock = DockStyle.Left, Padding = new Padding(20, 16, 20, 16) };
+        gap = new Panel { Dock = DockStyle.Left, Width = 14, BackColor = Theme.Bg };
+        // each card half the row, also when it is the only one
+        row.Resize += (_, _) => hsCard.Width = msCard.Width = Math.Max(300, (Math.Min(row.Width, 980) - 14) / 2);
         row.Controls.Add(msCard);
-        row.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 14, BackColor = Theme.Bg });
+        row.Controls.Add(gap);
         row.Controls.Add(hsCard);
         // keep the pair from stretching on very wide windows
         var wrap = new DockPanel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
@@ -66,6 +73,7 @@ sealed class HeadsetPage : DockPanel
         lowWarn.Width = 420;
         wrap.Resize += (_, _) => lowWarn.Location = new Point(2, row.Bottom + 12);
         wrap.Controls.Add(row);
+        wrap.Controls.Add(none);
 
         var offRow = new HRow { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Panel, Padding = new Padding(0, 6, 0, 6) };
         var offLabel = new Label { Text = "Turn off when idle for", AutoSize = false, Margin = Padding.Empty, Width = 170, Height = 28, TextAlign = ContentAlignment.MiddleLeft };
@@ -85,12 +93,15 @@ sealed class HeadsetPage : DockPanel
         msCard.Controls.Add(mouseGauge);
 
         Controls.Add(wrap);
-        Controls.Add(new Label { Text = "Headset and mouse", Font = Theme.Title, Dock = DockStyle.Top, Height = 40 });
+        Controls.Add(new Label { Text = "Wireless", Font = Theme.Title, Dock = DockStyle.Top, Height = 40 });
         Theme.Apply(this);
 
         hs.Changed += () => { if (IsHandleCreated) BeginInvoke(Fill); };
         mouse.Changed += () => { if (IsHandleCreated) BeginInvoke(FillMouse); };
         HandleCreated += (_, _) => { Fill(); FillMouse(); };
+        hs.Changed += () => { if (IsHandleCreated) BeginInvoke(ShowFound); };
+        mouse.Changed += () => { if (IsHandleCreated) BeginInvoke(ShowFound); };
+        HandleCreated += (_, _) => ShowFound();
         VisibleChanged += (_, _) => { if (Visible) { hs.Refresh(); mouse.Refresh(); } };
     }
 
@@ -126,6 +137,22 @@ sealed class HeadsetPage : DockPanel
         appNote.Text = $"DPI steps and buttons live in the mouse's own memory and are set in {m.App}. GlowForge leaves them alone.";
         dpiLine.Text = m.Online && m.Dpi > 0 ? $"{m.Dpi} DPI" : "DPI: –";
         dpiLine.ForeColor = m.Online ? Theme.Text : Theme.Off;
+    }
+
+    // a card for each device whose receiver is plugged in; a short note when there is none
+    void ShowFound()
+    {
+        bool h = hs.State.Found, m = mouse.State.Found;
+        if (hsCard.Visible == h && msCard.Visible == m && none.Visible == !(h || m)) return;
+        SuspendLayout();
+        hsCard.Visible = h;
+        msCard.Visible = m;
+        gap.Visible = h && m;
+        row.Visible = h || m;
+        none.Visible = !(h || m);
+        lowWarn.Text = h && m ? "Warn me when the headset or mouse battery drops to 15%" : h ? "Warn me when the headset battery drops to 15%" : "Warn me when the mouse battery drops to 15%";
+        lowWarn.Visible = h || m;
+        ResumeLayout(true);
     }
 
     static Control Divider()
