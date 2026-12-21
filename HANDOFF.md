@@ -5,7 +5,7 @@ GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan 
 This file is the complete state as of **20 Dec 2026, late evening** (last commit before the account change: see `git log -1`). Read all of it before you change anything.
 
 **Where things stand right now:**
-- Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED, E1.31 and the OpenRGB SDK server are done. Phase 6 (ship): settings safety, profile files and a portable release zip are done (section 8). Tests: `cd tests; dotnet test` (15 pass).
+- Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED, E1.31 and the OpenRGB SDK server are done. Phase 6 (ship): settings safety, profile files and a portable release zip are done (section 8). Tests: `cd tests; dotnet test` (24 pass).
 - **Waiting for the user** (each needs a UAC prompt, a download, hardware or a button press):
   1. ~~fantest + calibration~~ done 2026-12-20: fantest PASS on all 4 kill paths. Calibrated: CPU Fan never stops (292 RPM at 0%, 1487 max), System Fan #1 stops below 5% (1461 max), System Fan #3 stops below 5% (1471 max). Fan #2 has no fan; CPU Optional skipped (may be a pump).
   2. GPU RGB scan after a full power-off (unchanged from before).
@@ -192,7 +192,7 @@ All headers start on **BIOS curve**, and the user hasn't set any custom modes ye
 - Speed never goes below 20%.
 - A curve whose sensor is lost for 5 s goes to 100%.
 - Curves only lower the speed after a 3 °C drop.
-- Any LHM error hands every fan back to the BIOS and stops control.
+- Any LHM error hands every fan back to the BIOS and stops control until the user changes a fan setting, the PC wakes, or GlowForge restarts.
 - The BIOS gets the fans back on exit, logoff and shutdown, unhandled exceptions (`EmergencyStop`) and sleep. Settings are re-applied after wake.
 - **Fan guard:** if GlowForge is hard-killed, `GlowForgeFanGuard.exe` gives the fans back to the BIOS (0.2–0.3 s in tests).
   - It only runs while GlowForge controls at least one header.
@@ -283,8 +283,11 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 
 **21 Dec 2026 additions (not tried on real hardware where noted):**
 - Canvas: snapping with guides (Alt = off), Ctrl+Y redo, Ctrl+wheel zoom to 400%, middle-drag pan (`b2ca25d`).
-- Installer: `tools\publish.ps1 -Setup` makes a single-file self-installing exe (`UI/Installer.cs`, `0f77f17`). Tested in a sandbox with `GLOWFORGE_INSTALL_DIR`; the elevated PawnIO + startup-task step was not run.
+- Installer: `tools\publish.ps1 -Setup` makes a single-file self-installing exe (`UI/Installer.cs`, `0f77f17`). Tested in a sandbox with `GLOWFORGE_INSTALL_DIR`; the elevated PawnIO + startup-task step was not run. Since the flaw fixes below it installs to `Program Files\GlowForge` with one UAC prompt.
 - Philips Hue (`Drivers/Hue.cs`, REST v1, ~10 commands/s) and Razer Chroma (`Drivers/Chroma.cs`, Chroma SDK REST on port 54235): tested only against fake servers; no Hue bridge or Razer device here.
+- Code review fixes (21 Dec, `tests/RegressionTests.cs`): switched-off devices go dark, the paused engine idles, all Hue lamps go off on exit, headset unplug, audio follows the default output, null-safe profile import, playlist follows renames, capped logs, a second start shows the window in the tray. `fantest.ps1` passed all 4 cases afterwards.
+- Security: no-prompt admin tasks are only created for a copy under Program Files (`Startup.Protected`), since any program could replace an exe in a user-writable folder. Existing tasks are left alone, so this PC's two tasks still point at `bin\Release` until GlowForge is installed with the new setup.
+- Not tried: the elevated install into Program Files, real Hue lamps, a headset unplug, switching the audio output.
 
 ## 7. Open problems and known gaps
 

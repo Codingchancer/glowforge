@@ -14,6 +14,8 @@ public interface IRgbDriver
     bool AlwaysSend => false;
     // called after Send for all of a driver's devices in one frame; throws IOException on failure
     void Flush() { }
+    // before sleep or exit: a driver that queues its writes sends what's still waiting, for at most `ms`
+    void Drain(int ms) { }
     void Close();
 }
 

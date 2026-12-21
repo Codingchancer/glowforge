@@ -5,21 +5,24 @@ namespace GlowForge.Engine;
 public static class DevLog
 {
     static readonly object l = new();
-    static string FilePath => Path.Combine(AppContext.BaseDirectory, "devices.log");
 
-    public static void Write(string msg)
+    public static void Write(string msg) => Append("devices.log", $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{Environment.ProcessId}] {msg}\n");
+
+    // Adds to a log file next to the exe (devices.log, fans.log, crash.log) and keeps it under ~200 KB.
+    public static void Append(string file, string text)
     {
         lock (l)
         {
             try
             {
-                var f = new FileInfo(FilePath);
+                var path = Path.Combine(AppContext.BaseDirectory, file);
+                var f = new FileInfo(path);
                 if (f.Exists && f.Length > 200_000)
                 {
-                    var lines = File.ReadAllLines(FilePath);
-                    File.WriteAllLines(FilePath, lines.Skip(lines.Length / 2));
+                    var lines = File.ReadAllLines(path);
+                    File.WriteAllLines(path, lines.Skip(lines.Length / 2));
                 }
-                File.AppendAllText(FilePath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{Environment.ProcessId}] {msg}\n");
+                File.AppendAllText(path, text);
             }
             catch { }
         }

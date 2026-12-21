@@ -18,6 +18,7 @@ static class Program
         if (args.Contains("--exit")) { UI.MainForm.AskRunningCopyToExit(); return; }
         ApplicationConfiguration.Initialize();
         if (args.Contains("--uninstall")) { UI.Installer.Uninstall(); return; }
+        if (args.Contains("--install") && UI.Installer.IsSingleFile) { UI.Installer.InstallElevated(args); return; }
         if (args.Contains("--setup-admin")) { UI.Installer.SetupAdmin(args.Contains("--autostart"), args.Contains("--fans")); return; }
         // the downloaded single-file release offers to install itself
         if (UI.Installer.ShouldOfferSetup && !args.Contains("--no-setup") && !args.Contains("--minimized") && UI.Installer.RunSetup()) return;
@@ -30,7 +31,11 @@ static class Program
         {
             try { first = mutex.WaitOne(10000); } catch (AbandonedMutexException) { first = true; }
         }
-        if (!first) return;
+        if (!first)
+        {
+            if (!args.Contains("--minimized")) UI.MainForm.AskRunningCopyToShow();
+            return;
+        }
         // as admin: keep the no-prompt launch task pointing at this exe, and move a non-admin autostart to the admin task
         if (Engine.FanService.IsAdmin) Task.Run(() => { try { UI.Startup.EnsureLaunchTask(); UI.Startup.UpgradeRunKey(); } catch { } });
 
@@ -38,13 +43,13 @@ static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             Engine.FanService.Current?.EmergencyStop();
-            try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} (background thread)\n{e.ExceptionObject}\n\n"); } catch { }
+            Engine.DevLog.Append("crash.log", $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} (background thread)\n{e.ExceptionObject}\n\n");
         };
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Engine.FanService.Current?.EmergencyStop();
         Application.ThreadException += (_, e) =>
         {
             Engine.FanService.Current?.EmergencyStop();
-            try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n{e.Exception}\n\n"); } catch { }
+            Engine.DevLog.Append("crash.log", $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n{e.Exception}\n\n");
             MessageBox.Show("GlowForge hit an error and handed the fans back to the BIOS:\n\n" + e.Exception.Message, "GlowForge");
         };
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

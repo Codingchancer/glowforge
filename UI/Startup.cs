@@ -35,14 +35,16 @@ static class Startup
                 return "Couldn't remove the startup task (it needs administrator rights): " + err;
             return null;
         }
-        if (!IsAdmin)
+        if (!IsAdmin || !Protected && !HasTask)
         {
             using var k = Registry.CurrentUser.CreateSubKey(RunKey);
             k.SetValue("GlowForge", $"\"{Environment.ProcessPath}\" --minimized");
+            if (IsAdmin) return "GlowForge will start with Windows, and Windows will ask for administrator rights each time. "
+                 + "To start without that question, install GlowForge with its setup file.";
             return "GlowForge will start with Windows, but without administrator rights, so fan control stays off after boot. "
                  + "Use \"Restart as administrator\" on the Cooling page, then turn this on again to start as administrator.";
         }
-        string xml = Path.Combine(Path.GetTempPath(), "glowforge-task.xml");
+        string xml = Path.Combine(WorkDir, "glowforge-task.xml");
         try
         {
             File.WriteAllText(xml, TaskXml(true, "--minimized"), System.Text.Encoding.Unicode);
@@ -64,6 +66,13 @@ static class Startup
     // The 3-day limit schtasks sets by default would hard-kill GlowForge and leave the fans at their last speed.
     // ---- always run as administrator ----
 
+    // Only administrators can change files under Program Files. A task that starts a program as administrator
+    // without asking is only made for a copy that's there: anywhere else, any program running as the user could
+    // replace GlowForge.exe and get administrator rights through the task. (Tasks from before Dec 2026 are left alone.)
+    public static bool Protected => new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
+        .Select(Environment.GetFolderPath)
+        .Any(p => p.Length > 0 && AppContext.BaseDirectory.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+
     // The launch task runs this exe? (it must be re-made when GlowForge moved, e.g. from a download to the install folder)
     public static bool LaunchTaskFits()
     {
@@ -76,7 +85,8 @@ static class Startup
     {
         if (!IsAdmin) return false;
         if (LaunchTaskFits()) return true;
-        string xml = Path.Combine(Path.GetTempPath(), "glowforge-launch-task.xml");
+        if (!Protected) return false;
+        string xml = Path.Combine(WorkDir, "glowforge-launch-task.xml");
         try
         {
             File.WriteAllText(xml, TaskXml(false, "--launch-task"), System.Text.Encoding.Unicode);
@@ -86,13 +96,20 @@ static class Startup
     }
 
     // A task can't take arguments when it's run, so they go through a file the elevated copy reads (and deletes).
-    // next to the exe (the per-user install folder is writable), so both copies surely see the same file
-    public static string LaunchArgsFile => Path.Combine(AppContext.BaseDirectory, "launch-args.txt");
+    // Next to the exe, or in the user's own folder when the exe is in Program Files. Any program can write it, so
+    // only harmless arguments are taken from it.
+    public static string LaunchArgsDir => Protected ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlowForge") : AppContext.BaseDirectory;
+    static string LaunchArgsFile => Path.Combine(LaunchArgsDir, "launch-args.txt");
+    // For files that are used as administrator a moment after they're written: not the user's temp folder, where
+    // another program could swap them in between.
+    public static string WorkDir => IsAdmin && Protected ? AppContext.BaseDirectory : Path.GetTempPath();
+    static readonly string[] LaunchArgsAllowed = { "--minimized", "--no-setup", "--install-pawnio" };
 
     public static bool RunLaunchTask(string[] args = null)
     {
         try
         {
+            Directory.CreateDirectory(LaunchArgsDir);
             File.WriteAllLines(LaunchArgsFile, args ?? Array.Empty<string>());
         }
         catch { }
@@ -108,7 +125,7 @@ static class Startup
             if (!f.Exists) return Array.Empty<string>();
             string[] a = DateTime.UtcNow - f.LastWriteTimeUtc < TimeSpan.FromMinutes(1) ? File.ReadAllLines(f.FullName) : Array.Empty<string>();
             f.Delete();
-            return a.Where(s => s.Length > 0 && s != "--launch-task").ToArray();
+            return a.Where(s => LaunchArgsAllowed.Contains(s)).ToArray();
         }
         catch (Exception ex) { Engine.DevLog.Write("Admin launch: couldn't read the start arguments: " + ex.Message); return Array.Empty<string>(); }
     }
@@ -117,7 +134,7 @@ static class Startup
     // every logon: as admin, replace it with the logon task.
     public static void UpgradeRunKey()
     {
-        if (IsAdmin && HasRunKey && !HasTask) Set(true);
+        if (IsAdmin && Protected && HasRunKey && !HasTask) Set(true);
     }
 
     public static void RemoveLaunchTask() => Schtasks($"/Delete /TN \"{LaunchTask}\" /F", out _);

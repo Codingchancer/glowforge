@@ -110,7 +110,7 @@ sealed class MainForm : Form, IApiHost
         lightingPage = BuildLightingPage();
         effectsPage = new EffectsPage(cfg, () => eng.Active) { Dock = DockStyle.Fill, Visible = false };
         effectsPage.Use += UseEffect;
-        effectsPage.AddLayer += id => { AddLayer(id); effectsPage.ShowUndo($"{Effects.Catalog.First(f => f.Id == id).Name} added on top in \u201C{eng.Active.Name}\u201D."); };
+        effectsPage.AddLayer += id => { undoAdded = AddLayer(id); undoProfile = eng.Active; undoLayers = null; effectsPage.ShowUndo($"{Effects.Catalog.First(f => f.Id == id).Name} added on top in \u201C{eng.Active.Name}\u201D."); };
         effectsPage.Undo += UndoEffect;
         effectsPage.FavouritesChanged += MarkDirty;
         devicesPage = new DevicesPage(eng, cfg) { Dock = DockStyle.Fill, Visible = false };
@@ -710,8 +710,10 @@ sealed class MainForm : Form, IApiHost
         var name = Dialog.Ask(this, "Rename profile", eng.Active.Name, "Rename");
         if (name == null || name == eng.Active.Name) return;
         // a different name for this same profile (even just in other capitals) isn't a clash with itself
+        string was = eng.Active.Name;
         eng.Active.Name = name.Equals(eng.Active.Name, StringComparison.OrdinalIgnoreCase) ? name : UniqueName(name);
         cfg.ActiveProfile = eng.Active.Name;
+        cfg.ProfileRenamed(was, eng.Active.Name);
         RefreshProfiles();
         MarkDirty();
     }
@@ -724,6 +726,7 @@ sealed class MainForm : Form, IApiHost
         lock (eng.Sync)
         {
             int i = cfg.Profiles.IndexOf(eng.Active);
+            cfg.ProfileRenamed(cfg.Profiles[i].Name, null);
             cfg.Profiles.RemoveAt(i);
             next = cfg.Profiles[Math.Min(i, cfg.Profiles.Count - 1)];
         }
@@ -945,7 +948,7 @@ sealed class MainForm : Form, IApiHost
         paramPanel.ShowEffect(SelectedLayer()?.Effect);   // the hint above the game effect's settings changes once set up
     }
 
-    void AddLayer(string id)
+    Layer AddLayer(string id)
     {
         var l = Layer.Make(id);
         var fx = l.Effect;
@@ -953,10 +956,13 @@ sealed class MainForm : Form, IApiHost
         lock (eng.Sync) eng.Active.Layers.Add(l);
         RefreshLayers(0);
         MarkDirty();
+        return l;
     }
 
-    // Effects page: play one effect alone in this profile. The layers it replaced can be brought back with Undo.
+    // Effects page: play one effect alone in this profile. The layers it replaced can be brought back with Undo;
+    // after "Add on top" Undo removes just the added layer.
     List<Layer> undoLayers;
+    Layer undoAdded;
     Profile undoProfile;
 
     void UseEffect(string id)
@@ -965,6 +971,7 @@ sealed class MainForm : Form, IApiHost
         {
             undoProfile = eng.Active;
             undoLayers = eng.Active.Layers.ToList();
+            undoAdded = null;
             eng.Active.Layers = new List<Layer> { Layer.Make(id) };
         }
         RefreshLayers(0);
@@ -979,9 +986,10 @@ sealed class MainForm : Form, IApiHost
         lock (eng.Sync)
         {
             if (undoLayers != null) undoProfile.Layers = undoLayers;
-            else if (undoProfile.Layers.Count > 0) undoProfile.Layers.RemoveAt(undoProfile.Layers.Count - 1);
+            else undoProfile.Layers.Remove(undoAdded);
         }
         undoLayers = null;
+        undoAdded = null;
         undoProfile = null;
         RefreshLayers(0);
         MarkDirty();
@@ -1157,8 +1165,13 @@ sealed class MainForm : Form, IApiHost
         else if (e.Mode == PowerModes.Resume) { eng.Wake(); fans.Wake(); }
     }
 
-    // Logoff or shutdown: the fans go back to the BIOS before Windows ends the process.
-    void OnSessionEnding(object sender, SessionEndingEventArgs e) => fans.RestoreAll();
+    // Logoff or shutdown: the fans go back to the BIOS, and stay there, before Windows ends the process.
+    // If the shutdown was cancelled GlowForge is still here a bit later and takes them again.
+    void OnSessionEnding(object sender, SessionEndingEventArgs e)
+    {
+        fans.Sleep();
+        Task.Delay(30000).ContinueWith(_ => { if (!shutDown && !eng.Suspended) fans.Wake(); });
+    }
 
     // Pages swap without a flash: drawing is held while they swap, then the window paints once, composited.
     void ShowPage(Page p)
@@ -1238,19 +1251,33 @@ sealed class MainForm : Form, IApiHost
     // "GlowForge.exe --exit" closes the running copy the normal way (fans back to BIOS, lights off).
     // The message is let through UIPI so a non-admin command can close an admin copy.
     static readonly int ExitMsg = RegisterWindowMessage("GlowForge_Exit");
+    static readonly int ShowMsg = RegisterWindowMessage("GlowForge_Show");
+
+    // Opening GlowForge while it already runs (often hidden in the tray) brings that copy's window forward.
+    public static void AskRunningCopyToShow()
+    {
+        var pids = Copies().Where(p => p.ProcessName != FanGuard.ProcessName).Select(p => (uint)p.Id).ToHashSet();
+        foreach (var pid in pids) AllowSetForegroundWindow(pid);   // only the program the user just started may hand over the focus
+        PostToWindowsOf(pids, ShowMsg);
+    }
+
+    // GlowForge, its fan guard, and a setup file that's "just run" (GlowForge-Setup-<version>.exe)
+    static List<Process> Copies() => Process.GetProcesses().Where(p => p.Id != Environment.ProcessId
+        && (p.ProcessName is "GlowForge" or FanGuard.ProcessName || p.ProcessName.StartsWith("GlowForge-Setup", StringComparison.OrdinalIgnoreCase))).ToList();
+
+    // every top-level window of these processes, hidden ones too (GlowForge lives in the tray)
+    static void PostToWindowsOf(HashSet<uint> pids, int msg) => EnumWindows((hwnd, _) =>
+    {
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pids.Contains(pid)) PostMessage(hwnd, msg, IntPtr.Zero, IntPtr.Zero);
+        return true;
+    }, IntPtr.Zero);
 
     public static void AskRunningCopyToExit()
     {
         // the fan guard ends by itself right after GlowForge does, but it must be gone too before a rebuild
-        var procs = Process.GetProcessesByName("GlowForge").Concat(Process.GetProcessesByName(FanGuard.ProcessName)).Where(p => p.Id != Environment.ProcessId).ToList();
-        var pids = procs.Select(p => (uint)p.Id).ToHashSet();
-        // every top-level window of a running GlowForge, hidden ones too (it lives in the tray)
-        EnumWindows((hwnd, _) =>
-        {
-            GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pids.Contains(pid)) PostMessage(hwnd, ExitMsg, IntPtr.Zero, IntPtr.Zero);
-            return true;
-        }, IntPtr.Zero);
+        var pids = Copies().Select(p => (uint)p.Id).ToHashSet();
+        PostToWindowsOf(pids, ExitMsg);
         // an admin copy can't be waited on from a normal one, so look for the process ids instead
         for (int i = 0; i < 150 && Process.GetProcesses().Any(p => pids.Contains((uint)p.Id)); i++) Thread.Sleep(100);
     }
@@ -1259,6 +1286,7 @@ sealed class MainForm : Form, IApiHost
     {
         base.OnHandleCreated(e);
         ChangeWindowMessageFilterEx(Handle, ExitMsg, 1, IntPtr.Zero);
+        ChangeWindowMessageFilterEx(Handle, ShowMsg, 1, IntPtr.Zero);
         Theme.DarkTitle(Handle);
         RegisterHotKey(Handle, 1, 0x3, (uint)Keys.P);
         RegisterHotKey(Handle, 2, 0x3, (uint)Keys.L);
@@ -1272,6 +1300,7 @@ sealed class MainForm : Form, IApiHost
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == ExitMsg && ExitMsg != 0) { ExitApp(); return; }
+        if (m.Msg == ShowMsg && ShowMsg != 0) { ShowWindow(); return; }
         if (m.Msg == 0x0312)
         {
             switch ((int)m.WParam)
@@ -1519,6 +1548,7 @@ sealed class MainForm : Form, IApiHost
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, int msg, uint action, IntPtr info);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 }

@@ -222,6 +222,14 @@ static class FanGuard
         using var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--fan-guard {pid}") { UseShellExecute = false, CreateNoWindow = true });
     }
 
+    // Not an unrelated program that got the same process id: it runs from this folder. The exe's own name doesn't
+    // matter, a setup file that's "just run" is called GlowForge-Setup-<version>.exe.
+    static bool IsGlowForge(Process p)
+    {
+        try { return string.Equals(Path.GetDirectoryName(p.MainModule!.FileName), AppContext.BaseDirectory.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
+        catch { return p.ProcessName.StartsWith("GlowForge", StringComparison.OrdinalIgnoreCase); }
+    }
+
     public static void Guard(int pid)
     {
         using var alive = new Mutex(true, AliveName, out bool first);
@@ -229,7 +237,7 @@ static class FanGuard
         try
         {
             using var p = Process.GetProcessById(pid);
-            if (p.ProcessName == "GlowForge")
+            if (IsGlowForge(p))
             {
                 bool hung = false;
                 long nextTry = 0;

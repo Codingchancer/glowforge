@@ -82,6 +82,20 @@ public sealed class HueDriver : IRgbDriver
         });
     }
 
+    // Every light still waiting for its colour gets it now (the "off" at exit), still one at a time.
+    public void Drain(int ms)
+    {
+        long until = Environment.TickCount64 + ms;
+        while (Environment.TickCount64 < until)
+        {
+            bool waiting;
+            lock (lights) waiting = lights.Values.Any(l => l.Want != l.Sent);
+            if (!waiting && inFlight.IsCompleted) return;   // a failed command sets Sent back, so it counts as waiting again
+            Flush();
+            Thread.Sleep(10);
+        }
+    }
+
     // sRGB -> CIE xy (Philips' wide-gamut formula) and brightness; black turns the light off
     static string Body(uint c)
     {

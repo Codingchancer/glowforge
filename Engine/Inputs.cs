@@ -18,7 +18,10 @@ public sealed class AudioInput : IDisposable
     readonly float[] smooth = new float[Bands];
     readonly float[] re = new float[N], im = new float[N];
     readonly object l = new();
-    long lastData, nextStart;
+    long lastData, nextStart, nextDeviceCheck;
+    string deviceId;                 // the speaker being listened to
+    Task deviceCheck = Task.CompletedTask;
+    volatile bool disposed;
 
     // Beat detection: spectral flux of the bass bins (how much louder they got since the last frame) against an
     // adaptive threshold of the last ~1.5 s, with a 250 ms refractory time. BPM from the median gap between beats.
@@ -31,16 +34,40 @@ public sealed class AudioInput : IDisposable
 
     void EnsureStarted()
     {
-        if (cap != null || Environment.TickCount64 < nextStart) return;
+        if (cap != null) { FollowDefault(); return; }
+        if (Environment.TickCount64 < nextStart) return;
         nextStart = Environment.TickCount64 + 5000;
         try
         {
-            cap = new WasapiLoopbackCapture();
-            cap.DataAvailable += OnData;
-            cap.RecordingStopped += (_, _) => { var c = cap; cap = null; try { c?.Dispose(); } catch { } };
-            cap.StartRecording();
+            var dev = WasapiLoopbackCapture.GetDefaultLoopbackCaptureDevice();
+            deviceId = dev.ID;
+            var c = new WasapiLoopbackCapture(dev);
+            c.DataAvailable += OnData;
+            c.RecordingStopped += (_, _) => { if (cap == c) cap = null; try { c.Dispose(); } catch { } };
+            cap = c;
+            c.StartRecording();
         }
         catch { cap = null; }
+    }
+
+    // Windows' sound output was switched (speakers to headset): the old one goes quiet, so listen to the new one.
+    // Checked every 2 s on a pool thread, so the lighting thread never waits for the audio service.
+    void FollowDefault()
+    {
+        if (Environment.TickCount64 < nextDeviceCheck || !deviceCheck.IsCompleted) return;
+        nextDeviceCheck = Environment.TickCount64 + 2000;
+        var c = cap;
+        deviceCheck = Task.Run(() =>
+        {
+            try
+            {
+                using var now = WasapiLoopbackCapture.GetDefaultLoopbackCaptureDevice();
+                if (now.ID == deviceId || disposed) return;
+                nextStart = 0;
+                c?.StopRecording();   // RecordingStopped clears `cap`; the next frame starts on the new device
+            }
+            catch { }   // no output device right now
+        });
     }
 
     void OnData(object sender, WaveInEventArgs e)
@@ -198,8 +225,10 @@ public sealed class AudioInput : IDisposable
 
     public void Dispose()
     {
-        try { cap?.StopRecording(); } catch { }
-        try { cap?.Dispose(); } catch { }
+        disposed = true;
+        var c = cap;
+        try { c?.StopRecording(); } catch { }
+        try { c?.Dispose(); } catch { }
         cap = null;
     }
 }

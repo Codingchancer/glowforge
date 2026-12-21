@@ -68,8 +68,9 @@ public sealed class Headset : IDisposable
                 if (Environment.TickCount64 >= nextPoll) Poll();
                 // between polls: pick up what the headset announces (battery steps, G HUB changing a setting, power off)
                 var r = new byte[64];
-                if (dev.Read(r, 250) > 0) Handle(r);
-                else if (dev == null) continue;
+                int n = dev?.Read(r, 250) ?? -1;
+                if (n < 0) throw new IOException("headset read failed");   // receiver unplugged: fails at once, so drop it and wait
+                if (n > 0) Handle(r);
             }
             catch { Drop(); wake.WaitOne(3000); }
         }

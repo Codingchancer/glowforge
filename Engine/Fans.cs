@@ -108,6 +108,8 @@ public sealed class FanService : IDisposable
     Computer computer;
     Thread thread;
     volatile bool run = true, suspended;
+    volatile string halted;                  // the error that stopped fan control; the BIOS has the fans until Nudge()
+    string lastFound;                        // what the last Discover() logged
     long nextApply;
     object chip;                             // LHM's fan chip object, for the fan guard
     volatile bool guarded;
@@ -176,18 +178,25 @@ public sealed class FanService : IDisposable
                 Discover();
             }
             try { Tick(); }
-            catch (Exception ex)
-            {
-                // reading or writing the chip failed: hand everything back to the BIOS and stop controlling
-                RestoreAll();
-                Ready = false;
-                Status = "Fan control stopped after an error, BIOS has the fans: " + ex.Message;
-                Log(ex.ToString());
-            }
+            catch (Exception ex) { Failed(ex); }
             FanGuard.Beat();
             Thread.Sleep(1000);
         }
     }
+
+    // Reading or writing the chip failed: hand everything back to the BIOS and stop controlling.
+    void Failed(Exception ex)
+    {
+        bool again = halted != null;
+        halted = ex.Message;
+        if (!again) { RestoreAll(); Log(ex.ToString()); }
+        Ready = false;
+        Status = HaltedStatus;
+    }
+
+    // Stays off until the user changes a fan setting (or restarts): trying again by itself would take and lose the
+    // fans over and over while the chip keeps failing.
+    string HaltedStatus => $"Fan control stopped after an error, the BIOS has the fans. Change a fan setting to try again. ({halted})";
 
     // The guard gave the fans to the BIOS while this thread was stuck. Forget that we control them, so the next
     // tick goes through the normal path (guard running, restore file saved) before taking them again.
@@ -195,7 +204,8 @@ public sealed class FanService : IDisposable
     {
         if (!FanGuard.TakeHandedBack()) return;
         CancelCalibration();
-        foreach (var f in Headers) { f.Software = false; f.LastPct = -1; }
+        // through LHM, not just our own flags: it skips a write when it thinks the header still has that speed
+        RestoreAll();
         nextApply = 0;
         Log("fan thread was stuck; the guard gave the fans to the BIOS. Taking them back now.");
     }
@@ -250,7 +260,8 @@ public sealed class FanService : IDisposable
         Headers = list.ToArray();
         foreach (var f in list) log.AppendLine($"  header {f.Name} ({f.Id}) rpm sensor {(f.Fan != null ? f.Fan.Name : "none")}");
         if (list.Count > 0 && chip == null) log.AppendLine("fan guard not available for this chip");
-        Log(log.ToString());
+        // looked for again every 10 s while there are none: only log what's new
+        if (log.ToString() != lastFound) Log(lastFound = log.ToString());
         if (list.Count == 0) Status = "No controllable fan headers found (is PawnIO installed and running?).";
         else Status = $"{list.Count} fan headers found.";
     }
@@ -258,7 +269,7 @@ public sealed class FanService : IDisposable
     // fans.log next to the exe: what was found, and any error (the window of an admin app can't be inspected from outside)
     internal static void Log(string text)
     {
-        try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "fans.log"), $"[{DateTime.Now:HH:mm:ss}] {text}{Environment.NewLine}"); } catch { }
+        DevLog.Append("fans.log", $"[{DateTime.Now:HH:mm:ss}] {text}{Environment.NewLine}");
     }
 
     internal static IEnumerable<IHardware> All(IEnumerable<IHardware> hs)
@@ -313,7 +324,8 @@ public sealed class FanService : IDisposable
     {
         var temps = Read();
 
-        if (suspended || Headers.Length == 0) return;
+        if (halted != null) { Ready = false; Status = HaltedStatus; return; }   // sensors are still read
+        if (suspended || !run || Headers.Length == 0) return;
         string conflict = ConflictingFanApp();
         if (conflict != null)
         {
@@ -322,6 +334,17 @@ public sealed class FanService : IDisposable
             Status = $"Close {conflict} first: two programs driving the same fan chip fight. The BIOS has the fans.";
             return;
         }
+        // Sleep(), Dispose() and the others set their flag first and then restore under this lock. Checked in here,
+        // a tick that was already on its way can't take a fan back right after they handed it to the BIOS.
+        lock (hw)
+        {
+            if (suspended || !run) return;
+            Control(temps);
+        }
+    }
+
+    void Control(List<TempReading> temps)
+    {
         Ready = true;
         long now = Environment.TickCount64;
         bool spinning = Headers.Any(h => h.SpinUntil > 0) || Calibrating != null || Headers.Any(h => h.Software && h.LastPct >= 0 && h.Kicking);
@@ -333,9 +356,8 @@ public sealed class FanService : IDisposable
         List<FanCurve> curves;
         lock (cfg) curves = cfg.Curves.ToList();
         var solver = new CurveSolver(curves, byKey, PercentOf, now);
-        lock (hw)
-            foreach (var f in Headers)
-                if (Calibrating?.Header != f) Apply(f, byKey, solver, now);
+        foreach (var f in Headers)
+            if (Calibrating?.Header != f) Apply(f, byKey, solver, now);
         // somebody ended the guard: start it again
         if (Headers.Any(h => h.Software) && !FanGuard.Running) guarded = chip != null && FanGuard.Ensure();
         Status = $"{Headers.Length} fan headers · {Headers.Count(h => h.Software)} controlled by GlowForge"
@@ -442,6 +464,7 @@ public sealed class FanService : IDisposable
         {
             // the guard must be on duty before the BIOS loses this fan
             if (!f.Software) guarded = chip != null && FanGuard.Ensure();
+            if (suspended || !run) return;   // starting the guard can take seconds: sleep or exit may have begun
             ctl.SetSoftware(pct);
             if (!f.Software) guarded &= FanGuard.Save(chip);
         }
@@ -647,13 +670,14 @@ public sealed class FanService : IDisposable
     }
 
     // Applies a setting change on the next tick instead of waiting up to 2 s.
-    public void Nudge() => nextApply = 0;
+    // After an error it also starts fan control again.
+    public void Nudge() { halted = null; nextApply = 0; }
 
     // Windows is going to sleep: the BIOS keeps the fans safe while we're not running.
     public void Sleep()
     {
-        CancelCalibration();
         suspended = true;
+        CancelCalibration();
         RestoreAll();
     }
 
@@ -662,6 +686,7 @@ public sealed class FanService : IDisposable
     {
         foreach (var f in Headers) { f.Software = false; f.LastPct = -1; }
         suspended = false;
+        halted = null;
         nextApply = 0;
     }
 

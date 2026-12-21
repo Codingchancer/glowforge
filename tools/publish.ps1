@@ -2,7 +2,7 @@
 # Framework-dependent (needs the .NET 10 Desktop Runtime, x64); add -SelfContained for a ~70 MB build that needs nothing.
 # Settings (glowforge.json, backups\, logs) are never copied into the release.
 # -Setup makes dist\GlowForge-Setup-<version>.exe instead: one self-contained exe that installs itself when run
-# (UI\Installer.cs: per-user install, Start menu, Settings > Apps entry, optional PawnIO + admin startup task).
+# (UI\Installer.cs: installs to Program Files, Start menu, Settings > Apps entry, optional PawnIO + admin startup task).
 param([switch]$SelfContained, [switch]$Setup, [string]$Version = (Get-Date -Format 'yyyy.MM.dd'))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -11,8 +11,12 @@ if ($Setup) {
     $tmp = Join-Path $root "dist\setup-build"
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
     dotnet publish "$root\GlowForge.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true `
-        -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:Version=$numeric -o $tmp
+        -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:Version=$numeric -o $tmp
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+    # Native libraries must not be packed for self-extraction: they'd be unpacked to the user's temp folder and loaded
+    # from there as administrator, where any program could swap them. The two Mono helpers are for Linux, never loaded.
+    $loose = Get-ChildItem $tmp -File | Where-Object Name -notin 'GlowForge.exe','GlowForgeFanGuard.exe','MonoPosixHelper.dll','libMonoPosixHelper.dll'
+    if ($loose) { throw "the single exe would miss: $($loose.Name -join ', ')" }
     $exe = Join-Path $root "dist\GlowForge-Setup-$Version.exe"
     Copy-Item "$tmp\GlowForge.exe" $exe -Force
     Remove-Item $tmp -Recurse -Force

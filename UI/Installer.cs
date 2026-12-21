@@ -5,21 +5,26 @@ using Microsoft.Win32;
 namespace GlowForge.UI;
 
 // The release is one self-contained GlowForge.exe (tools\publish.ps1 -Setup). Run from anywhere else, it offers to
-// install itself for the current user: %LOCALAPPDATA%\Programs\GlowForge, a Start menu entry, an entry under
-// Settings > Apps (uninstall runs "GlowForge.exe --uninstall"), and optionally fan control: the official PawnIO
-// driver (downloaded from its GitHub release, signature checked) and a startup task that runs GlowForge as admin.
+// install itself in Program Files (one UAC prompt), with a Start menu entry, an entry under Settings > Apps
+// (uninstall runs "GlowForge.exe --uninstall"), a task that starts it as admin without asking, and optionally fan
+// control: the official PawnIO driver (downloaded from its GitHub release, signature checked).
+// Program Files, because that task may only start a file other programs can't replace (see Startup.Protected).
+// Settings stay next to the exe: GlowForge itself runs as admin, so it can write there.
 // GLOWFORGE_INSTALL_DIR redirects everything (folder, shortcuts, Apps entry) for tests and skips the admin part.
 static class Installer
 {
     static readonly string TestDir = Environment.GetEnvironmentVariable("GLOWFORGE_INSTALL_DIR");
     static bool Test => !string.IsNullOrEmpty(TestDir);
-    public static string Dir => Test ? TestDir : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "GlowForge");
+    public static string Dir => Test ? TestDir : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GlowForge");
+    // where versions before Dec 2026 installed themselves
+    static string OldDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "GlowForge");
+    static RegistryKey Root => Test ? Registry.CurrentUser : Registry.LocalMachine;
     static string AppName => Test ? "GlowForge (test)" : "GlowForge";
     static string Exe => Path.Combine(Dir, "GlowForge.exe");
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\";
     static string KeyName => Test ? "GlowForgeTest" : "GlowForge";
-    static string StartMenuLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk");
-    static string DesktopLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk");
+    static string StartMenuLink => Path.Combine(Environment.GetFolderPath(Test ? Environment.SpecialFolder.Programs : Environment.SpecialFolder.CommonPrograms), AppName + ".lnk");
+    static string DesktopLink => Path.Combine(Environment.GetFolderPath(Test ? Environment.SpecialFolder.DesktopDirectory : Environment.SpecialFolder.CommonDesktopDirectory), AppName + ".lnk");
     const string PawnIoUrl = "https://github.com/namazso/PawnIO.Setup/releases/latest/download/PawnIO_setup.exe";
 
     // a single-file bundle has no assembly path; a normal build (bin\Release) never offers setup
@@ -27,7 +32,7 @@ static class Installer
     static bool SamePath(string a, string b) => string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
     public static bool RunningInstalled => SamePath(AppContext.BaseDirectory, Dir);
     public static bool ShouldOfferSetup => IsSingleFile && !RunningInstalled;
-    public static bool Installed => File.Exists(Exe);
+    public static bool Installed => File.Exists(Exe) || !Test && File.Exists(Path.Combine(OldDir, "GlowForge.exe"));
 
     public static bool PawnIoInstalled
     {
@@ -57,9 +62,46 @@ static class Installer
         var r = f.ShowDialog();
         if (r == DialogResult.Ignore) return false;   // "Just run it"
         if (r != DialogResult.OK) return true;        // closed: do nothing
-        string err = Install(f.Desktop, f.Autostart, f.Fans && !Test);
-        if (err != null) { MessageBox.Show(err, "GlowForge setup", MessageBoxButtons.OK, MessageBoxIcon.Warning); return true; }
+        string err = null;
+        if (Test) err = Install(f.Desktop, f.Autostart, false);
+        else
+            try
+            {
+                Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--install" + (f.Desktop ? " --desktop" : "") + (f.Autostart ? " --autostart" : "") + (f.Fans ? " --fans" : ""))
+                    { UseShellExecute = true, Verb = "runas" });
+            }
+            catch (System.ComponentModel.Win32Exception) { err = "GlowForge wasn't installed: Windows needs your permission once to put it in Program Files. Run the setup again and choose Yes, or choose \"Just run it\"."; }
+        if (err != null) MessageBox.Show(err, "GlowForge setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return true;
+    }
+
+    // The setup's elevated half: "--install [--desktop] [--autostart] [--fans]".
+    public static void InstallElevated(string[] args)
+    {
+        string err = Startup.IsAdmin ? Install(args.Contains("--desktop"), args.Contains("--autostart"), args.Contains("--fans")) : "The setup needs administrator rights.";
+        if (err != null) MessageBox.Show(err, "GlowForge setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    // Settings and backups of a copy in the old per-user folder move along, unless the new folder has its own already.
+    static void TakeOldSettings()
+    {
+        var from = Path.Combine(OldDir, "glowforge.json");
+        var to = Path.Combine(Dir, "glowforge.json");
+        if (!File.Exists(from) || File.Exists(to)) return;
+        File.Copy(from, to);
+        var backups = Path.Combine(OldDir, "backups");
+        if (!Directory.Exists(backups)) return;
+        Directory.CreateDirectory(Path.Combine(Dir, "backups"));
+        foreach (var b in Directory.GetFiles(backups, "glowforge-*.json")) File.Copy(b, Path.Combine(Dir, "backups", Path.GetFileName(b)), true);
+    }
+
+    static void RemoveOldInstall()
+    {
+        foreach (var f in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
+            try { File.Delete(Path.Combine(Environment.GetFolderPath(f), AppName + ".lnk")); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey + KeyName, false); } catch { }
+        try { if (File.Exists(Path.Combine(OldDir, "GlowForge.exe"))) Directory.Delete(OldDir, true); }
+        catch (Exception ex) { Engine.DevLog.Write("setup: couldn't remove the old copy: " + ex.Message); }
     }
 
     static string Install(bool desktop, bool autostart, bool fans)
@@ -73,11 +115,13 @@ static class Installer
             File.Copy(Environment.ProcessPath!, Exe, true);
             File.Copy(Environment.ProcessPath!, Path.Combine(Dir, Engine.FanGuard.ProcessName + ".exe"), true);
 
+            if (!Test) { TakeOldSettings(); RemoveOldInstall(); }
+
             Shortcut(StartMenuLink, "Free RGB lighting and fan control");
             if (desktop) Shortcut(DesktopLink, "Free RGB lighting and fan control");
             else if (File.Exists(DesktopLink)) File.Delete(DesktopLink);
 
-            using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey + KeyName))
+            using (var k = Root.CreateSubKey(UninstallKey + KeyName))
             {
                 k.SetValue("DisplayName", AppName);
                 k.SetValue("DisplayIcon", Exe);
@@ -95,20 +139,10 @@ static class Installer
 
             if (!Test)
             {
-                // one UAC prompt: the installed copy makes its admin tasks (launch, and start with Windows if ticked),
-                // installs PawnIO if fan control is ticked, and starts itself as administrator
-                try
-                {
-                    Process.Start(new ProcessStartInfo(Exe, "--setup-admin" + (autostart ? " --autostart" : "") + (fans ? " --fans" : "")) { UseShellExecute = true, Verb = "runas" });
-                    return null;
-                }
-                catch (System.ComponentModel.Win32Exception)
-                {
-                    // the prompt was declined: install without admin (GlowForge asks again when it starts)
-                    if (autostart && !Test)
-                        using (var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
-                            run.SetValue("GlowForge", $"\"{Exe}\" --minimized");
-                }
+                // already administrator here, so no second prompt: the installed copy makes its admin tasks (launch, and
+                // start with Windows if ticked), installs PawnIO if fan control is ticked, and starts itself
+                Process.Start(new ProcessStartInfo(Exe, "--setup-admin" + (autostart ? " --autostart" : "") + (fans ? " --fans" : "")) { UseShellExecute = false, WorkingDirectory = Dir });
+                return null;
             }
             Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = true, WorkingDirectory = Dir });
             return null;
@@ -122,11 +156,9 @@ static class Installer
         string note = null;
         Startup.EnsureLaunchTask();
         if (fans && !PawnIoInstalled) note = InstallPawnIo();
-        if (autostart)
-        {
-            var err = Startup.Set(true);
-            if (err != null) note = (note == null ? "" : note + "\n\n") + err;
-        }
+        // off too: a startup task from an older version could still point at the folder that version was in
+        var err = Startup.Set(autostart);
+        if (err != null) note = (note == null ? "" : note + "\n\n") + err;
         if (note != null) MessageBox.Show(note, "GlowForge setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         if (Startup.HasTask)
         {
@@ -139,7 +171,7 @@ static class Installer
     // Downloads the official PawnIO setup, checks its signature and runs it. Returns a message on failure, or null.
     public static string InstallPawnIo()
     {
-        string file = Path.Combine(Path.GetTempPath(), "PawnIO_setup.exe");
+        string file = Path.Combine(Startup.WorkDir, "PawnIO_setup.exe");
         try
         {
             using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) })
@@ -162,8 +194,8 @@ static class Installer
     public static void Uninstall()
     {
         if (!RunningInstalled) { MessageBox.Show("This copy of GlowForge isn't installed, so there's nothing to uninstall.", "GlowForge"); return; }
-        // the admin startup task can only be removed as admin: ask once, then carry on there
-        if (!Test && Startup.HasTask && !Startup.IsAdmin)
+        // Program Files and the admin tasks can only be changed as admin: ask once, then carry on there
+        if (!Test && !Startup.IsAdmin)
         {
             try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--uninstall") { UseShellExecute = true, Verb = "runas" }); } catch { }
             return;
@@ -173,9 +205,10 @@ static class Installer
         if (!Test) MainForm.AskRunningCopyToExit();
         if (!Test) { Startup.Set(false); Startup.RemoveLaunchTask(); }
         foreach (var l in new[] { StartMenuLink, DesktopLink }) try { File.Delete(l); } catch { }
-        try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey + KeyName, false); } catch { }
+        try { Root.DeleteSubKeyTree(UninstallKey + KeyName, false); } catch { }
+        if (!Test) try { File.Delete(Path.Combine(Startup.LaunchArgsDir, "launch-args.txt")); Directory.Delete(Startup.LaunchArgsDir); } catch { }
         // this exe is in the folder: delete it a few seconds after we've quit
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping 127.0.0.1 -n 4 >nul & rmdir /s /q \"{Dir}\"") { UseShellExecute = false, CreateNoWindow = true });
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping 127.0.0.1 -n 4 >nul & rmdir /s /q \"{Dir}\"") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
     }
 
     // ---------------- helpers ----------------
@@ -261,15 +294,13 @@ sealed class SetupForm : Form
         // the title bar already names the window: the heading says what GlowForge is
         Controls.Add(new Label { Text = "Free RGB lighting and fan control", Font = Theme.Title, Left = X, Top = y, Width = W - 2 * X, Height = 30 });
         y += 38;
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string where = Installer.Dir.StartsWith(local, StringComparison.OrdinalIgnoreCase) ? "%LOCALAPPDATA%" + Installer.Dir[local.Length..] : Installer.Dir;
         string msg = (update ? "Replaces the installed copy. Your settings stay.\n\n" : "")
-                   + $"Installs for your user only, no administrator rights needed:\n{where}";
+                   + $"Windows asks for your permission once. Installs to:\n{Installer.Dir}";
         int h = TextRenderer.MeasureText(msg, Theme.Body, new Size(W - 2 * X, 0), TextFormatFlags.WordBreak).Height + 4;
         Controls.Add(new Label { Text = msg, Left = X, Top = y, Width = W - 2 * X, Height = h, ForeColor = Theme.Dim, UseMnemonic = false });
         y += h + 14;
 
-        fans = new Check(pawnIo ? "Control fans (asks for administrator once)" : "Control fans: installs the PawnIO driver (asks for administrator once)") { Checked = true };
+        fans = new Check(pawnIo ? "Control fans" : "Control fans: installs the PawnIO driver") { Checked = true };
         foreach (var c in new[] { autostart, desktop, fans })
         {
             c.Left = X; c.Top = y; c.Width = W - 2 * X;

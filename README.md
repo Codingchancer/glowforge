@@ -49,12 +49,13 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 
 ## Install
 
-Download `GlowForge-Setup-<version>.exe` and run it. It installs for your user only (no admin rights needed), adds a Start menu entry and an entry under **Settings › Apps** to uninstall it. Tick **Control fans** to install the PawnIO driver (the official, signature-checked setup) and start GlowForge as administrator with Windows, after one UAC prompt. **Just run it** starts it without installing.
+Download `GlowForge-Setup-<version>.exe` and run it. It installs to Program Files (Windows asks for your permission once), adds a Start menu entry and an entry under **Settings › Apps** to uninstall it. Tick **Control fans** to install the PawnIO driver (the official, signature-checked setup) for fan control. **Just run it** starts it without installing.
 
 Make the setup file with `.\tools\publish.ps1 -Setup` (a single self-contained exe, no .NET needed).
 
 GlowForge always runs as administrator (fan control needs it). Setup asks once and makes the
-"GlowForge Admin Launch" task, so later starts go through it with no UAC prompt.
+"GlowForge Admin Launch" task, so later starts go through it with no UAC prompt. That task is only made for a copy in
+Program Files, where no other program can replace the exe; a copy anywhere else asks at each start.
 
 It also closes apps that fight it over the same lights and fans (SignalRGB and its service, FanControl, iCUE,
 RGB Fusion, Gigabyte Control Center, OpenRGB unless GlowForge uses it), at start and every 15 s.

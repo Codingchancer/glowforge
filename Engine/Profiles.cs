@@ -28,7 +28,21 @@ public sealed class Layer
         Effect = Effects.Create(EffectId) ?? Effects.Create("solid");
         EffectId = Effect.Id;
         foreach (var p in Effect.Params)
-            if (Values.TryGetValue(p.Key, out var v)) p.Load(v);
+            if (Values.TryGetValue(p.Key, out var v) && v != null) p.Load(v);
+    }
+
+    // Fills in what a hand-edited or damaged file left out ("Values": null), so Bind can't fail on it.
+    public static List<Layer> Clean(List<Layer> layers)
+    {
+        layers ??= new();
+        layers.RemoveAll(l => l == null);
+        foreach (var l in layers)
+        {
+            l.Values ??= new();
+            l.EffectId ??= "";
+            if (Array.IndexOf(Blends, l.Blend) < 0) l.Blend = "Normal";
+        }
+        return layers;
     }
 
     public void Capture() => Values = Effect.Params.ToDictionary(p => p.Key, p => p.Save());
@@ -70,6 +84,7 @@ public sealed class Profile
         catch { note = "This file isn't a GlowForge profile."; return null; }
         if (f?.Layers == null || f.GlowForgeProfile < 1) { note = "This file isn't a GlowForge profile."; return null; }
         if (f.GlowForgeProfile > 1) { note = "This profile was made by a newer GlowForge."; return null; }
+        Layer.Clean(f.Layers);
         var known = Effects.Catalog.Select(e => e.Id).ToHashSet();
         var unknown = f.Layers.Where(l => !known.Contains(l.EffectId)).Select(l => l.EffectId).Distinct().ToList();
         var p = new Profile { Name = string.IsNullOrWhiteSpace(f.Name) ? Path.GetFileNameWithoutExtension(path) : f.Name.Trim(), Layers = f.Layers.Where(l => known.Contains(l.EffectId)).ToList() };
@@ -127,10 +142,10 @@ public sealed class AppConfig
     public string ActiveProfile = "Rainbow + Ripples";
     public Dictionary<string, DeviceLayout> Layouts = new();
     public Dictionary<string, FanSetting> Fans = new();   // fan header id -> setting (lock the AppConfig to change)
-    public List<FanCurve> Curves = new();
-    public List<string> Pinned = new();
+    public List<FanCurve> Curves = new();                 // shared fan curves (lock the AppConfig to change)
+    public List<string> Pinned = new();                   // sensor keys pinned on the Monitoring page
     public List<AutoRule> Rules = new();                  // automation, checked top to bottom
-    public Playlist Playlist = new();                   // sensor keys pinned on the Monitoring page                 // shared fan curves (lock the AppConfig to change)
+    public Playlist Playlist = new();
     public List<string> Favourites = new();               // effect ids starred on the Effects page
     public bool HeadsetLowWarn = true;                    // tray warning when the headset battery is low
     public List<LedZone> Zones = new();                   // named groups of LEDs, made by box-selecting on the canvas
@@ -197,8 +212,15 @@ public sealed class AppConfig
         if (c.Version < CurrentVersion && File.Exists(FilePath)) Backup($"v{c.Version}-before-v{CurrentVersion}");
         if (c.Version < 1) { c.Fps = 60; c.Version = 1; }
         if (c.Version < 2) c.Version = 2;   // v2 (Dec 2026): rules, playlist, curves, API, WLED; all new fields default safely
+        c.Profiles ??= new();
+        c.Profiles.RemoveAll(p => p == null);
         if (c.Profiles.Count == 0) c.Profiles.AddRange(Defaults());
-        foreach (var p in c.Profiles) foreach (var l in p.Layers) l.Bind();
+        foreach (var p in c.Profiles)
+        {
+            p.Name ??= "Profile";
+            p.Layers = Layer.Clean(p.Layers);
+            foreach (var l in p.Layers) l.Bind();
+        }
         return c;
     }
 
@@ -209,6 +231,19 @@ public sealed class AppConfig
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, Opts));
         File.Move(tmp, FilePath, true);
+    }
+
+    // Rules and the playlist refer to a profile by its name: a rename takes them along, a delete (to == null)
+    // takes it off the playlist. Rules for a deleted profile stay, so the user can point them somewhere else.
+    public void ProfileRenamed(string from, string to)
+    {
+        lock (this)
+        {
+            if (to != null) foreach (var r in Rules) if (r.Profile == from) r.Profile = to;
+            int i = Playlist.Profiles.IndexOf(from);
+            if (i < 0) return;
+            if (to != null) Playlist.Profiles[i] = to; else Playlist.Profiles.RemoveAt(i);
+        }
     }
 
     static IEnumerable<Profile> Defaults()

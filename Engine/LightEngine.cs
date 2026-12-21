@@ -196,6 +196,7 @@ public sealed class LightEngine : IDisposable
         var sw = Stopwatch.StartNew();
         double last = 0, fpsT = 0;
         int frames = 0, still = 0;
+        bool missed = false;   // something changed while no frame was rendered: the next rendered one counts as changed
         long nextPoll = 0;
         reconnectNow = true;
         while (running)
@@ -242,7 +243,10 @@ public sealed class LightEngine : IDisposable
             last = frameStart;
             // asleep, or paused with no window open: nobody would see the frame
             bool render = !Suspended && (!Paused || PreviewVisible);
-            bool moving = false;
+            bool moving = false, poked = touched;
+            // Render() is what clears `touched`; without a frame it stayed set, and a paused engine never went idle
+            if (!render && poked) { touched = false; missed = true; }
+            else if (render && missed) { missed = false; touched = true; }
             if (render) lock (Sync) moving = Render(frameStart, dt);
             if (!Suspended) Send();   // while paused this sends black (once: unchanged frames aren't sent again)
 
@@ -251,7 +255,7 @@ public sealed class LightEngine : IDisposable
 
             int fps = fpsCap > 0 ? Math.Min(Config.Fps, fpsCap) : Config.Fps;
             double target = 1.0 / Math.Clamp(fps, 10, 120);
-            still = moving || touched || busy ? 0 : still + 1;
+            still = moving || poked || touched || busy ? 0 : still + 1;
             Idle = still > StillFrames;
             if (!Idle) { clock.Frame(target); continue; }
             clock.Idle(IdleMs);
@@ -507,8 +511,9 @@ public sealed class LightEngine : IDisposable
                     uint[] snap;
                     lock (Eng.Sync)
                     {
-                        if (!d.Layout.Enabled || d.LedCount == 0) continue;
-                        snap = dark ? new uint[d.Out.Length] : (uint[])d.Out.Clone();
+                        if (d.LedCount == 0) continue;
+                        // a device that's turned off is sent black: skipped, it would stay lit on its last colours
+                        snap = dark || !d.Layout.Enabled ? new uint[d.Out.Length] : (uint[])d.Out.Clone();
                     }
                     if (!Driver.AlwaysSend && last.TryGetValue(d, out var prev) && prev.AsSpan().SequenceEqual(snap)) continue;
                     try
@@ -601,8 +606,8 @@ public sealed class LightEngine : IDisposable
         lock (Sync) devs = Devices.Where(d => d.Driver == null && !d.IsDemo).ToArray();
         foreach (var d in devs)
         {
-            if (!d.Layout.Enabled || d.LedCount == 0) continue;
-            var frame = Paused ? new uint[d.Out.Length] : d.Out;   // paused = lights off
+            if (d.LedCount == 0) continue;
+            var frame = Paused || !d.Layout.Enabled ? new uint[d.Out.Length] : d.Out;   // paused or turned off = dark
             if (d.LastSent != null && d.LastSent.AsSpan().SequenceEqual(frame)) continue;
             try { Client.UpdateLeds(d.Index, frame); }
             catch { Client.Close(); Status = "Lost connection to OpenRGB — use Settings > Rescan devices"; return; }
@@ -665,19 +670,29 @@ public sealed class LightEngine : IDisposable
     {
         StopWorkers();
         lock (Sync)
+        {
             foreach (var d in Devices)
             {
-                if (d.IsDemo || !d.Layout.Enabled || d.LedCount == 0) continue;
+                if (d.IsDemo || d.LedCount == 0) continue;
                 try
                 {
                     var off = new uint[d.LedCount];
                     if (d.Driver is Drivers.GigabyteGpuDriver g) g.ResetThrottle();
                     if (d.Driver is Drivers.GigabyteFusion2Driver f) f.ResetThrottle();
-                    if (d.Driver != null) { d.Driver.Send(d, off); d.Driver.Flush(); }
+                    if (d.Driver != null)
+                    {
+                        // Chroma takes ~30 updates a second for all devices together: its next device waits a moment
+                        if (!d.Driver.Send(d, off) && d.Driver is Drivers.ChromaDriver) { Thread.Sleep(40); d.Driver.Send(d, off); }
+                        d.Driver.Flush();
+                    }
                     else if (Client.Connected) Client.UpdateLeds(d.Index, off);
                 }
                 catch { }
             }
+            // drivers that send in the background (Hue) still have lights waiting: wait for the last "off"
+            foreach (var drv in Devices.Select(d => d.Driver).Where(d => d != null).Distinct().ToList())
+                try { drv.Drain(3000); } catch { }
+        }
     }
 
     public void Dispose()
@@ -685,6 +700,9 @@ public sealed class LightEngine : IDisposable
         running = false;
         clock.Wake();
         thread?.Join(1000);
+        // a scan that's still running would start new senders after the blackout: Suspended stops that, then let it finish
+        Suspended = true;
+        try { connectTask?.Wait(3000); } catch { }
         Blackout();
         foreach (var d in drivers) { try { d.Close(); } catch { } }
         KeyHook.KeyDown -= Touch;
