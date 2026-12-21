@@ -183,6 +183,7 @@ public sealed class LightEngine : IDisposable
         return hits.Count == 0 ? null : string.Join(" and ", hits.Distinct());
     }
 
+    volatile int fpsCap;   // every layer's effect can't use more than this (e.g. Screen Ambience: 30), 0 = no cap
     long nextGpuTry;
     Task gpuTry;
 
@@ -237,7 +238,8 @@ public sealed class LightEngine : IDisposable
             frames++;
             if (frameStart - fpsT >= 1) { Fps = (float)(frames / (frameStart - fpsT)); frames = 0; fpsT = frameStart; }
 
-            double target = 1.0 / Math.Clamp(Config.Fps, 10, 120);
+            int fps = fpsCap > 0 ? Math.Min(Config.Fps, fpsCap) : Config.Fps;
+            double target = 1.0 / Math.Clamp(fps, 10, 120);
             still = moving || touched || busy ? 0 : still + 1;
             Idle = still > StillFrames;
             if (!Idle) { clock.Frame(target); continue; }
@@ -255,9 +257,12 @@ public sealed class LightEngine : IDisposable
         ctx.T = t;
         ctx.Dt = dt;
         bool needAudio = false, needScreen = false, needKeys = false, needSensors = false, needGame = false;
+        int cap = 0;
+        bool allCapped = true;
         foreach (var l in Active.Layers)
         {
             if (!l.Enabled) continue;
+            if (l.Effect.MaxFps > 0) cap = Math.Max(cap, l.Effect.MaxFps); else allCapped = false;
             needAudio |= l.Effect.UsesAudio;
             needScreen |= l.Effect.UsesScreen;
             needKeys |= l.Effect.UsesKeys;
@@ -269,6 +274,7 @@ public sealed class LightEngine : IDisposable
         if (needScreen) { screen.Want(); screen.Snapshot(ctx.Screen); }
         if (needSensors) { sensors.Want(); sensors.Snapshot(ctx.Sys); }
         NeedsKeys = needKeys;
+        fpsCap = allCapped ? cap : 0;
 
         foreach (var d in Devices) d.UpdateCanvasPositions();
 

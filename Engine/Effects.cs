@@ -41,6 +41,8 @@ public abstract class Effect
     public virtual string Category => "Ambient";
     public virtual bool UsesAudio => false;
     public virtual bool UsesScreen => false;
+    // the highest frame rate this effect can use (0 = any); when every layer has one, the engine runs no faster
+    public virtual int MaxFps => 0;
     public virtual bool UsesKeys => false;
     public virtual bool UsesSensors => false;
     public virtual bool UsesGame => false;
@@ -587,6 +589,7 @@ sealed class ScreenFx : Effect
     public override string Name => "Screen Ambience";
     public override string Category => "Screen";
     public override bool UsesScreen => true;
+    public override int MaxFps => 30;   // the screen is captured ~30 times a second: more frames only repeat it
     readonly ChoiceParam mode;
     readonly FloatParam sat, smooth, gain;
     readonly BoolParam match;
@@ -668,7 +671,8 @@ sealed class ScreenFx : Effect
         ScreenInput.Monitor = monitor.Index;
         var s = k.Screen;
         if (prev == null || prev.Length != c.Px.Length) prev = new Rgba[c.Px.Length];
-        float keep = smooth.Value;
+        // smoothing per 1/60 s, so it feels the same at any frame rate
+        float keep = MathF.Pow(smooth.Value, Math.Clamp(k.Dt, 0.001f, 0.1f) * 60);
         bool mirror = mode.Index == 0 && s.Px.Length > 0;
 
         // The color work (saturation, LED matching, brightness) runs once per captured screen pixel (64x36) and only
