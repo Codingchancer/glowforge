@@ -1,0 +1,89 @@
+# GlowForge
+
+A free, lightweight Windows app for RGB lighting **and** fan control, built as a replacement for SignalRGB. No account, no ads, no paywall.
+
+It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most devices work without the maker's software running.
+
+## Features
+
+**Lighting**
+- 20 effects: Solid Color, Rainbow Wave, Spiral Rainbow, Gradient, Breathing, Color Cycle, Plasma, Aurora, Fire, Digital Rain, Twinkle Stars, Sweep, Audio Spectrum, Audio Pulse, Music Rainbow, Screen Ambience, Key Ripple, Key Glow, System Monitor and Game Events.
+- Layers: stack effects and limit each one to a zone.
+- A canvas where you place each device where it really sits in the case.
+- Profiles that switch on their own when a game or app starts.
+- Screen Ambience mirrors any monitor onto your LEDs.
+- Game Events reacts to health, flashbangs, kills and the bomb timer in CS2, Dota 2 and League of Legends.
+
+**Fans**
+- Curves based on CPU, GPU or any other sensor, plus shared Silent, Balanced and Performance curves for all fans at once.
+- Calibration finds each fan's lowest and highest speed.
+- A safety guard hands the fans back to the BIOS if GlowForge crashes, is killed or freezes.
+
+**Also**
+- A Monitoring page with temperatures, load and sensor history.
+- A Wireless page with battery and settings for Logitech LIGHTSPEED headsets and mice (PRO X 2, G502 X).
+- Tray icon, hotkeys and pause.
+- A local REST API, an MCP server for AI assistants, WLED and E1.31 output, and an OpenRGB SDK server.
+
+## Supported hardware
+
+| Device | How |
+|---|---|
+| Gigabyte RGB Fusion 2 boards (IT5702), board LEDs and ARGB headers | Built-in USB HID driver |
+| Corsair K70 RGB MK.2 | Built-in USB HID driver |
+| Gigabyte RTX 4070 SUPER (Gaming OC, Aero OC, Eagle OC) | Built-in, over NVIDIA's NVAPI I2C |
+| Windows Dynamic Lighting (LampArray) devices | Built-in |
+| WLED / E1.31 controllers | Network |
+| Anything OpenRGB supports | Optional, through OpenRGB's SDK server |
+| Fan headers on most boards | LibreHardwareMonitor + PawnIO |
+
+## Requirements
+
+- Windows 10 or 11, 64-bit
+- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0), unless you use a self-contained build
+- Fan control only: run as administrator and install the [PawnIO](https://pawnio.eu) driver
+- Close SignalRGB, iCUE, RGB Fusion and OpenRGB first, so they don't fight over the devices
+
+## Build and run
+
+```powershell
+dotnet build -c Release
+.\bin\Release\net10.0-windows10.0.22621.0\GlowForge.exe
+```
+
+To make a release zip in `dist\` (add `-SelfContained` to include .NET):
+
+```powershell
+.\tools\publish.ps1
+```
+
+To run the tests:
+
+```powershell
+cd tests; dotnet test
+```
+
+## Command line
+
+| Option | What it does |
+|---|---|
+| `--minimized` | Start in the tray |
+| `--exit` | Close the running copy cleanly (fans back to BIOS, lights off) |
+| `--mcp` | Run as an MCP server over stdio |
+| `--probe` | Write a hardware report to `probe.txt` (`--gpu-scan`, `--fans` for more detail) |
+
+## Settings and logs
+
+Settings live in `glowforge.json` next to the exe, with automatic backups in `backups\`. If something goes wrong, check these files next to the exe:
+- `devices.log`: device scans and dropouts
+- `fans.log`: fan control and the safety guard
+- `crash.log`: errors
+
+## Local API
+
+The API is off by default. Turn it on in Settings. It runs at `http://localhost:47330/api/v1` and needs the bearer token from Settings. You can read the lighting state, sensors and fans, and change the profile, brightness, pause and fan modes.
+
+## Notes
+
+- GlowForge contains no OpenRGB code. It only talks to OpenRGB's network server when you turn that on.
+- The GPU driver never sends the command that writes to the card's flash memory.
