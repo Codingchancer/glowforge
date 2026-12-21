@@ -183,6 +183,9 @@ public sealed class LightEngine : IDisposable
         return hits.Count == 0 ? null : string.Join(" and ", hits.Distinct());
     }
 
+    long nextGpuTry;
+    Task gpuTry;
+
     void Loop()
     {
         var sw = Stopwatch.StartNew();
@@ -207,6 +210,20 @@ public sealed class LightEngine : IDisposable
                 nextPoll = now + 2000;
                 try { Client.Poll(); } catch { Client.Close(); }
                 if (Client.DeviceListChanged) { Client.DeviceListChanged = false; connectTask = Task.Run(Connect); }
+            }
+
+            // the GPU's RGB chip didn't answer at the last scan: ask it again every 30 s, and rescan once it does
+            if (!busy && !Suspended && Drivers.GigabyteGpuDriver.Missing && now >= nextGpuTry && (gpuTry == null || gpuTry.IsCompleted))
+            {
+                nextGpuTry = now + 30000;
+                gpuTry = Task.Run(() =>
+                {
+                    var g = new Drivers.GigabyteGpuDriver();
+                    bool back;
+                    try { back = g.Detect(Config).Count > 0; } catch { back = false; }
+                    finally { try { g.Close(); } catch { } }
+                    if (back) { DevLog.Write("GPU: RGB chip answers again, rescanning"); Reconnect(); }
+                });
             }
 
             float dt = (float)Math.Min(0.1, frameStart - last);

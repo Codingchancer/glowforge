@@ -166,6 +166,8 @@ public sealed class FanService : IDisposable
         long nextDiscover = Environment.TickCount64 + 10000;
         while (run)
         {
+            FanGuard.Beat();
+            HandedBackCheck();
             // nothing found yet (e.g. PawnIO was started after GlowForge): look again every 10 s
             if (Headers.Length == 0 && Environment.TickCount64 >= nextDiscover)
             {
@@ -182,8 +184,20 @@ public sealed class FanService : IDisposable
                 Status = "Fan control stopped after an error, BIOS has the fans: " + ex.Message;
                 Log(ex.ToString());
             }
+            FanGuard.Beat();
             Thread.Sleep(1000);
         }
+    }
+
+    // The guard gave the fans to the BIOS while this thread was stuck. Forget that we control them, so the next
+    // tick goes through the normal path (guard running, restore file saved) before taking them again.
+    void HandedBackCheck()
+    {
+        if (!FanGuard.TakeHandedBack()) return;
+        CancelCalibration();
+        foreach (var f in Headers) { f.Software = false; f.LastPct = -1; }
+        nextApply = 0;
+        Log("fan thread was stuck; the guard gave the fans to the BIOS. Taking them back now.");
     }
 
     // Without admin rights: no fan chip, but CPU load, GPU and memory sensors still work, for the Monitoring page.

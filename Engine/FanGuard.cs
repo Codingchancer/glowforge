@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.MemoryMappedFiles;
 using System.Reflection;
 using System.Text.Json;
 using LibreHardwareMonitor.Hardware;
@@ -14,8 +15,50 @@ namespace GlowForge.Engine;
 //
 // The guard runs from GlowForgeFanGuard.exe (the same program under another name, see the csproj), so
 // "taskkill /f /im GlowForge.exe" doesn't take it down too.
+//
+// It also covers a GlowForge that hangs without ending: the fan thread beats a shared-memory heartbeat every loop.
+// If the beat stops for HangMs while GlowForge controls fans, the guard hands them to the BIOS and raises a flag.
+// A copy that recovers sees the flag, saves the restore file again and only then takes the fans back, so the two
+// never fight and the fans are never left unguarded.
 static class FanGuard
 {
+    const int HangMs = 20000;
+    const string BeatName = "GlowForge_FanHeartbeat";   // [0] TickCount64 of the last beat, [8] 1 = guard handed the fans back
+    static MemoryMappedFile beatFile;
+    static MemoryMappedViewAccessor beat;
+
+    static MemoryMappedViewAccessor BeatView(bool create)
+    {
+        if (beat != null) return beat;
+        try
+        {
+            beatFile = create ? MemoryMappedFile.CreateOrOpen(BeatName, 16) : MemoryMappedFile.OpenExisting(BeatName);
+            beat = beatFile.CreateViewAccessor(0, 16);
+        }
+        catch { beatFile?.Dispose(); beatFile = null; }
+        return beat;
+    }
+
+    // Called by the fan thread every loop.
+    public static void Beat() => BeatView(true)?.Write(0, Environment.TickCount64);
+
+    // True once after the guard handed the fans back while GlowForge was hung.
+    public static bool TakeHandedBack()
+    {
+        var v = BeatView(true);
+        if (v == null || v.ReadInt32(8) == 0) return false;
+        v.Write(8, 0);
+        return true;
+    }
+
+    // ms since the last beat, or -1 if GlowForge never beat (an older version, or fan control not started)
+    static long SinceBeat()
+    {
+        var v = BeatView(false);
+        long t = v?.ReadInt64(0) ?? 0;
+        return t == 0 ? -1 : Environment.TickCount64 - t;
+    }
+
     public const string ProcessName = "GlowForgeFanGuard";
     const string AliveName = "GlowForge_FanGuard";      // mutex that exists while a guard is running
     static string FilePath => Path.Combine(AppContext.BaseDirectory, "fans.restore.json");
@@ -183,22 +226,46 @@ static class FanGuard
     {
         using var alive = new Mutex(true, AliveName, out bool first);
         if (!first) return;
-        try { using var p = Process.GetProcessById(pid); if (p.ProcessName == "GlowForge") p.WaitForExit(); }
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            if (p.ProcessName == "GlowForge")
+            {
+                bool hung = false;
+                long nextTry = 0;
+                while (!p.WaitForExit(2000))
+                {
+                    long since = SinceBeat();
+                    if (since >= 0 && since < HangMs) { if (hung) FanService.Log("guard: GlowForge is responding again"); hung = false; continue; }
+                    if (since < 0 || !File.Exists(FilePath) || Environment.TickCount64 < nextTry) continue;
+                    if (!hung) FanService.Log($"guard: GlowForge's fan thread hasn't answered for {since / 1000} s, handing the fans to the BIOS");
+                    hung = true;
+                    nextTry = Environment.TickCount64 + 5000;
+                    RestoreNow();
+                    if (!File.Exists(FilePath)) BeatView(false)?.Write(8, 1);
+                }
+            }
+        }
         catch (ArgumentException) { }          // already gone
         if (!File.Exists(FilePath)) return;    // clean exit: GlowForge gave the fans back itself
 
         for (int attempt = 0; attempt < 5 && File.Exists(FilePath); attempt++)
         {
             if (attempt > 0) Thread.Sleep(1000);
-            try
-            {
-                // only the motherboard: opening the CPU and GPU too would take longer
-                var pc = new Computer { IsMotherboardEnabled = true };
-                pc.Open();
-                FanService.Log("guard: " + RestoreLeftover(pc));
-                pc.Close();
-            }
-            catch (Exception ex) { FanService.Log("guard: " + ex.Message); }
+            RestoreNow();
         }
+    }
+
+    static void RestoreNow()
+    {
+        try
+        {
+            // only the motherboard: opening the CPU and GPU too would take longer
+            var pc = new Computer { IsMotherboardEnabled = true };
+            pc.Open();
+            FanService.Log("guard: " + RestoreLeftover(pc));
+            pc.Close();
+        }
+        catch (Exception ex) { FanService.Log("guard: " + ex.Message); }
     }
 }

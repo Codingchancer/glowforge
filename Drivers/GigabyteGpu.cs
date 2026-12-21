@@ -23,6 +23,9 @@ public sealed class GigabyteGpuDriver : IRgbDriver
     const byte Addr = 0x71;
     const int Zones = 5;
 
+    // a supported card is in the PC but its RGB chip didn't answer at the last scan: the engine retries now and then
+    public static volatile bool Missing;
+
     IntPtr gpu;
     uint[] last = new uint[Zones];
     bool first = true;
@@ -47,7 +50,9 @@ public sealed class GigabyteGpuDriver : IRgbDriver
                 ok = Handshake();
                 if (!ok) Sleep(100);
             }
-            if (!ok) { DevLog.Write($"GPU: {card.name} found, but its RGB chip didn't answer (NVAPI status {lastStatus})"); gpu = IntPtr.Zero; continue; }
+            bool wasMissing = Missing;
+            Missing = !ok;
+            if (!ok) { if (!wasMissing) DevLog.Write($"GPU: {card.name} found, but its RGB chip didn't answer (NVAPI status {lastStatus})"); gpu = IntPtr.Zero; continue; }
 
             var d = new RgbDevice { Type = 2, Name = card.name, Vendor = "Gigabyte", Location = "nvapi:gpu" + i, Driver = this };
             d.Zones.Add(new Zone { Name = "GPU", Count = Zones });
