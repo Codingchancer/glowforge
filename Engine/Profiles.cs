@@ -146,7 +146,7 @@ public sealed class AppConfig
     public int ApiPort = LocalApi.DefaultPort;
     public string ApiToken = "";
     public bool UseOpenRgb;
-    public int[] ArgbLeds = { 0, 0 };   // D_LED1/D_LED2 LED counts, 0 = detect
+    public int[] ArgbLeds = { 0, 0 };   // D_LED1/D_LED2 (and D_LED3 on IT5711 boards) LED counts, 0 = detect
     [JsonIgnore] public int CountingHeader = -1;   // header being counted on the Devices page: driven with CountMax LEDs
     public const int CountMax = 300;
     public string ActiveProfile = "Rainbow + Ripples";

@@ -5,13 +5,15 @@ using static GlowForge.Drivers.DriverHelp;
 namespace GlowForge.Drivers;
 
 // Gigabyte RGB Fusion 2 USB controller (ITE IT5702 / IT8297) on the motherboard.
-// Feature reports, report id 0xCC, 64 bytes. Onboard LEDs + addressable headers D_LED1/D_LED2.
+// Feature reports, report id 0xCC, 64 bytes. Onboard LEDs + addressable headers D_LED1/D_LED2, and D_LED3 on the
+// IT5711 (AM5 boards such as the B850 GAMING WIFI6): direct packets 0x62, byte order in the 0x61 calibration reply
+// at 4..7, strip-mode bit 0x08. Its LED count can't be scanned or set with 0x34: it comes from Settings (default 60).
 public sealed class GigabyteFusion2Driver : IRgbDriver
 {
     public string Name => "Gigabyte RGB Fusion 2";
     HidDevice hid;
     int len = 64;
-    readonly int[][] order = new int[2][];   // [header] -> {r, g, b} byte positions
+    readonly int[][] order = new int[3][];   // [header] -> {r, g, b} byte positions
 
     sealed class Part { public int Kind; public byte Header; public int Strip; }
 
@@ -43,6 +45,14 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
         byte flags = info[11];
         order[0] = Calib(info, 44);
         order[1] = Calib(info, 48);
+        order[2] = new[] { 0, 1, 2 };
+        int headers = dev.Pid == 0x5711 ? 3 : 2;
+        if (headers == 3)
+        {
+            Cmd(0x61);
+            var cal = Pkt();
+            if (hid.GetFeature(cal)) order[2] = Calib(cal, 4);
+        }
 
         if ((flags & 0x02) != 0) Cmd(0x48, 0);          // lamp array (Windows Dynamic Lighting) off
         for (byte z = 0x20; z <= 0x27; z++) Cmd(z);      // reset onboard zones
@@ -50,12 +60,12 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
         Cmd(0x31, 0);                                    // beat/music sync off
 
         // count LEDs on the addressable headers
-        int[] counts = new int[2];
-        for (int s = 0; s < 2; s++)
+        int[] counts = new int[headers];
+        for (int s = 0; s < headers; s++)
         {
             int manual = cfg.ArgbLeds != null && cfg.ArgbLeds.Length > s ? cfg.ArgbLeds[s] : 0;
             if (s == cfg.CountingHeader) { counts[s] = AppConfig.CountMax; continue; }   // counting: room for the longest chain
-            int scanned = manual > 0 ? 0 : Scan(s);
+            int scanned = manual > 0 || s > 1 ? 0 : Scan(s);
             // the scan often reports nothing for plain ARGB fans: fall back to 60 like SignalRGB
             counts[s] = manual > 0 ? manual : scanned > 0 ? scanned : 60;
         }
@@ -64,7 +74,7 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
         Sleep(20);
         Cmd(0x47, 0);                                    // don't keep app colours after power-off
         Sleep(20);
-        Cmd(0x32, 0x03);                                 // built-in effect off on D_LED1 + D_LED2
+        Cmd(0x32, (byte)(headers == 3 ? 0x0B : 0x03));   // built-in effect off on D_LED1 + D_LED2 (+ D_LED3)
         Sleep(50);
 
         var onboard = new RgbDevice { Type = 0, Name = product + " (board LEDs)", ShortName = "Motherboard", Port = "on the board", Vendor = "Gigabyte", Location = "fusion2:onboard", Driver = this, Tag = new Part { Kind = 0 } };
@@ -73,10 +83,10 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
         onboard.Finish();
         found.Add(onboard);
 
-        for (int s = 0; s < 2; s++)
+        for (int s = 0; s < headers; s++)
         {
             if (counts[s] <= 0) continue;
-            var d = new RgbDevice { Type = 4, Name = $"{product} D_LED{s + 1}", ShortName = $"ARGB header {s + 1}", Port = $"D_LED{s + 1} header", Vendor = "Gigabyte", Location = $"fusion2:dled{s + 1}", Driver = this, Tag = new Part { Kind = 1, Header = (byte)(0x58 + s), Strip = s } };
+            var d = new RgbDevice { Type = 4, Name = $"{product} D_LED{s + 1}", ShortName = $"ARGB header {s + 1}", Port = $"D_LED{s + 1} header", Vendor = "Gigabyte", Location = $"fusion2:dled{s + 1}", Driver = this, Tag = new Part { Kind = 1, Header = (byte)(s < 2 ? 0x58 + s : 0x62), Strip = s } };
             d.Zones.Add(new Zone { Name = $"D_LED{s + 1}", Count = counts[s] });
             for (int i = 0; i < counts[s]; i++) d.LedNames.Add($"LED {i + 1}");
             d.Finish();

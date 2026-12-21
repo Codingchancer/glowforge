@@ -29,7 +29,7 @@ sealed class DevicesPage : DockPanel
 
         var title = new Label { Text = "Devices", Font = Theme.Title, AutoSize = true, Margin = new Padding(0, 0, 14, 0), ForeColor = Theme.Text, Anchor = AnchorStyles.Left };
         find = new FlatBtn("Find my LEDs", null, BtnKind.Quiet, "\uE81D") { Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 6, 0) };
-        find.Tip = "Lights D_LED1 red and D_LED2 blue with a white dot walking along each, so you can count the LEDs and see which header is which.";
+        find.Tip = "Lights D_LED1 red, D_LED2 blue and D_LED3 green with a white dot walking along each, so you can count the LEDs and see which header is which.";
         find.Click += (_, _) => { eng.TestHeaders = !eng.TestHeaders; find.On = eng.TestHeaders; eng.Touch(); };
         find.Fit();
         rescan = new FlatBtn("Rescan", () => { eng.Reconnect(); Rescanned?.Invoke(); }, BtnKind.Quiet, "\uE72C") { Anchor = AnchorStyles.Right, Margin = new Padding(0) };
@@ -123,9 +123,8 @@ sealed class DevicesPage : DockPanel
     internal void Identify(RgbDevice d) => eng.Identify(d);
     internal bool Paused => eng.Paused;
 
-    // which ARGB header (0 = D_LED1, 1 = D_LED2) a device is, or -1
-    internal static int Header(RgbDevice d) =>
-        d.Zones.Count == 0 ? -1 : d.Zones[0].Name == "D_LED1" ? 0 : d.Zones[0].Name == "D_LED2" ? 1 : -1;
+    // which ARGB header (0 = D_LED1, 1 = D_LED2, 2 = D_LED3) a device is, or -1
+    internal static int Header(RgbDevice d) => d.Zones.Count == 0 ? -1 : Engine.LightEngine.HeaderOf(d.Zones[0].Name);
 
     internal int HeaderCount(int h) => cfg.ArgbLeds != null && cfg.ArgbLeds.Length > h ? cfg.ArgbLeds[h] : 0;
 
@@ -152,7 +151,8 @@ sealed class DevicesPage : DockPanel
 
     internal void SetHeaderCount(int h, int n)
     {
-        var cur = cfg.ArgbLeds is { Length: >= 2 } a ? a.ToArray() : new[] { 0, 0 };
+        var cur = new int[Math.Max(Math.Max(2, h + 1), cfg.ArgbLeds?.Length ?? 0)];
+        cfg.ArgbLeds?.CopyTo(cur, 0);
         if (cur[h] == n) return;
         cur[h] = n;
         lock (eng.Sync) cfg.ArgbLeds = cur;
