@@ -112,7 +112,8 @@ public sealed class FanService : IDisposable
     volatile string halted;                  // the error that stopped fan control; the BIOS has the fans until Nudge()
     string lastFound;                        // what the last Discover() logged
     long nextApply;
-    object chip;                             // LHM's fan chip object, for the fan guard
+    // LHM's fan chip objects (one per Super I/O chip), for the fan guard; replaced whole, so other threads can read it
+    volatile IReadOnlyList<object> chips = Array.Empty<object>();
     List<FanHub> hubs = new();               // USB fan hubs and AIO coolers (under `hw`)
     volatile bool rediscover;
 
@@ -252,7 +253,7 @@ public sealed class FanService : IDisposable
 
     void Discover()
     {
-        chip = null;
+        var found = new List<object>();
         var list = new List<FanHeader>();
         var log = new System.Text.StringBuilder();
         try { log.AppendLine($"PawnIO installed {LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled}, version {LibreHardwareMonitor.PawnIo.PawnIo.Version}"); }
@@ -265,14 +266,17 @@ public sealed class FanService : IDisposable
                 log.AppendLine($"{h.HardwareType} \"{h.Name}\": {h.Sensors.Count(s => s.SensorType == SensorType.Fan)} fans, {h.Sensors.Count(s => s.SensorType == SensorType.Control)} controls, {h.Sensors.Count(s => s.SensorType == SensorType.Temperature)} temps");
                 // only the motherboard's Super I/O chip: GPU fan control is experimental, left alone on purpose
                 if (h.HardwareType != HardwareType.SuperIO) continue;
-                chip ??= FanGuard.ChipOf(h);
+                // every chip, not just the first: AM5 boards often have a second one for the extra headers
+                var chip = FanGuard.ChipOf(h);
+                if (chip != null && !found.Contains(chip)) found.Add(chip);
+                else if (chip == null) log.AppendLine($"  fan guard can't cover \"{h.Name}\": its headers get no hand-back if GlowForge is killed");
                 var fans = h.Sensors.Where(s => s.SensorType == SensorType.Fan).ToList();
                 foreach (var c in h.Sensors.Where(s => s.SensorType == SensorType.Control && s.Control != null))
                     list.Add(new FanHeader
                     {
                         Id = c.Identifier.ToString(),
                         Name = c.Name,
-                        Port = new LhmFanPort(c, fans.FirstOrDefault(f => f.Index == c.Index)),
+                        Port = new LhmFanPort(c, fans.FirstOrDefault(f => f.Index == c.Index), chip != null),
                     });
             }
             // USB fan hubs and AIO coolers (Settings › Fan hubs and AIO coolers)
@@ -284,9 +288,10 @@ public sealed class FanService : IDisposable
                 foreach (var (id, name, port) in hub.Ports) list.Add(new FanHeader { Id = id, Name = name, Port = port });
             }
         }
+        chips = found;
         Headers = list.ToArray();
         foreach (var f in list) log.AppendLine($"  header {f.Name} ({f.Id}) rpm sensor {(f.Port is LhmFanPort l ? l.RpmName ?? "none" : "its own")}");
-        if (list.Count > 0 && chip == null) log.AppendLine("fan guard not available for this chip");
+        if (list.Count > 0 && chips.Count == 0) log.AppendLine("fan guard not available for this chip");
         // looked for again every 10 s while there are none: only log what's new
         if (log.ToString() != lastFound) Log(lastFound = log.ToString());
         if (list.Count == 0) Status = "No controllable fan headers found (is PawnIO installed and running?).";
@@ -409,7 +414,7 @@ public sealed class FanService : IDisposable
         foreach (var f in Headers)
             if (Calibrating?.Header != f) Apply(f, byKey, solver, now);
         // somebody ended the guard: start it again
-        if (Headers.Any(h => h.Software && h.Port.Guarded) && !FanGuard.Running) guarded = chip != null && FanGuard.Ensure();
+        if (Headers.Any(h => h.Software && h.Port.Guarded) && !FanGuard.Running) guarded = chips.Count > 0 && FanGuard.Ensure();
         Status = $"{Headers.Length} fan headers · {Headers.Count(h => h.Software)} controlled by GlowForge"
             + (Headers.Any(h => h.Software && h.Port.Guarded) && !guarded ? " · ⚠ the fan guard isn't running" : "");
     }
@@ -469,7 +474,7 @@ public sealed class FanService : IDisposable
                 break;
             }
             default:
-                if (f.Software) { f.Port.SetDefault(); f.Software = false; FanGuard.Save(chip); }
+                if (f.Software) { f.Port.SetDefault(); f.Software = false; FanGuard.Save(chips); }
                 f.LastPct = -1;
                 f.Kicking = false;
                 f.Note = "BIOS curve";
@@ -514,10 +519,10 @@ public sealed class FanService : IDisposable
         if (!f.Software || !port.InSoftware || Math.Abs(f.LastPct - pct) >= 1)
         {
             // the guard must be on duty before the BIOS loses this fan
-            if (!f.Software && port.Guarded) guarded = chip != null && FanGuard.Ensure();
+            if (!f.Software && port.Guarded) guarded = chips.Count > 0 && FanGuard.Ensure();
             if (suspended || !run) return;   // starting the guard can take seconds: sleep or exit may have begun
             port.SetSoftware(pct);
-            if (!f.Software && port.Guarded) guarded &= FanGuard.Save(chip);
+            if (!f.Software && port.Guarded) guarded &= FanGuard.Save(chips);
         }
         f.Software = true;
         f.LastPct = pct;
@@ -754,8 +759,8 @@ public sealed class FanService : IDisposable
                 f.Software = false;
                 f.LastPct = -1;
             }
-            if (!FanGuard.RestoreChip(chip)) Log("the fan chip didn't accept the BIOS values");
-            FanGuard.Save(chip);   // deletes the restore file when everything is back; otherwise the guard tries again
+            if (!FanGuard.RestoreChips(chips)) Log("the fan chip didn't accept the BIOS values");
+            FanGuard.Save(chips);   // deletes the restore file when everything is back; otherwise the guard tries again
         }
         finally { if (got) Monitor.Exit(hw); }
     }
