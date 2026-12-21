@@ -603,8 +603,9 @@ sealed class ScreenFx : Effect
     readonly ChoiceParam monitor;
     readonly FloatParam gamma;
     readonly ChoiceParam area;
-    // target = graded screen (linear light), shown = after smoothing (linear), cur = shown as screen values
-    float[] target = Array.Empty<float>(), targetEnc = Array.Empty<float>(), shown = Array.Empty<float>(), lin = Array.Empty<float>(), tmp = Array.Empty<float>();
+    // target = the graded screen as LED values, shown = after smoothing, cur = the same as colours. LED values are
+    // already linear light (an LED at half value gives half the light), so they're blended as they are.
+    float[] target = Array.Empty<float>(), shown = Array.Empty<float>(), lin = Array.Empty<float>(), tmp = Array.Empty<float>();
     Rgba[] cur = Array.Empty<Rgba>();
     bool fresh = true;
     Point crop;                       // letterbox: columns (X) and rows (Y) cut off each side
@@ -719,14 +720,14 @@ sealed class ScreenFx : Effect
         bool mirror = mode.Index == 0 && s.Px.Length > 0 && s.W > 0;
         int w = mirror ? s.W : 1, h = mirror ? s.H : 1;
 
-        // 1. New screen frame or a changed setting: grade it once (saturation, LED matching, brightness, LED gamma),
-        //    crop letterbox bars, and give every LED an area of the screen instead of a single point.
+        // 1. New screen frame or a changed setting: crop letterbox bars, give every LED the average light of an area
+        //    of the screen, then grade that once (saturation, LED matching, brightness, LED gamma).
         var with = (sat.Value, gain.Value, match.Value, mode.Index, wbG.Value, wbB.Value, gamma.Value, area.Index);
         if (s.Frame != gradedFrame || with != gradedWith || cur.Length != w * h)
         {
             bool newFrame = s.Frame != gradedFrame;
             gradedFrame = s.Frame; gradedWith = with;
-            if (cur.Length != w * h) { target = new float[w * h * 3]; targetEnc = new float[w * h * 3]; shown = new float[w * h * 3]; cur = new Rgba[w * h]; fresh = true; }
+            if (cur.Length != w * h) { target = new float[w * h * 3]; shown = new float[w * h * 3]; cur = new Rgba[w * h]; fresh = true; }
             if (mirror)
             {
                 if (newFrame) Bars(s);
@@ -735,12 +736,11 @@ sealed class ScreenFx : Effect
             else
             {
                 var g = Grade(s.Px.Length == 0 ? Rgba.Black : mode.Index == 1 ? MainColor(s) : s.Avg);
-                target[0] = Srgb.Linear(g.R); target[1] = Srgb.Linear(g.G); target[2] = Srgb.Linear(g.B);
+                target[0] = g.R; target[1] = g.G; target[2] = g.B;
             }
-            for (int i = 0; i < target.Length; i++) targetEnc[i] = Srgb.Enc(target[i]);
         }
 
-        // 2. Smoothing, in linear light (how the eye sees light fade). Small changes (noise, a cursor, text) are held
+        // 2. Smoothing, in the light the LEDs give. Small changes (noise, a cursor, text) are held
         //    back; big ones (a scene cut, a menu opening) go through at once, so the light never lags a cut.
         float dt = Math.Clamp(k.Dt, 0.001f, 0.1f);
         float keepBase = MathF.Pow(smooth.Value, dt * 60);
@@ -751,15 +751,14 @@ sealed class ScreenFx : Effect
             if (fresh) { shown[o] = tr; shown[o + 1] = tg; shown[o + 2] = tb; }
             else
             {
-                // the change as the eye sees it (screen values, cur still holds the last frame), largest channel
-                var was = cur[i];
-                float d = MathF.Max(MathF.Abs(targetEnc[o] - was.R), MathF.Max(MathF.Abs(targetEnc[o + 1] - was.G), MathF.Abs(targetEnc[o + 2] - was.B)));
+                // the change since the last frame, largest channel
+                float d = MathF.Max(MathF.Abs(tr - shown[o]), MathF.Max(MathF.Abs(tg - shown[o + 1]), MathF.Abs(tb - shown[o + 2])));
                 float keep = keepBase * (1 - Fx.Smooth(0.18f, 0.45f, d));
                 shown[o] = tr + (shown[o] - tr) * keep;
                 shown[o + 1] = tg + (shown[o + 1] - tg) * keep;
                 shown[o + 2] = tb + (shown[o + 2] - tb) * keep;
             }
-            cur[i] = new Rgba(Srgb.Enc(shown[o]), Srgb.Enc(shown[o + 1]), Srgb.Enc(shown[o + 2]));
+            cur[i] = new Rgba(shown[o], shown[o + 1], shown[o + 2]);
         }
         fresh = false;
 
@@ -799,25 +798,56 @@ sealed class ScreenFx : Effect
         if (barFrames >= 45) { crop = new Point(seen.Item2, seen.Item1); barFrames = 0; }
     }
 
-    // The graded, cropped screen, then each point averaged with its neighbourhood (in linear light): an LED sees an
+    // The cropped screen, each point averaged with its neighbourhood in linear light, then graded: an LED sees an
     // area of the screen like Hyperion's LED zones, so small details (text, a cursor) don't make it flicker.
+    // Averaged BEFORE grading: grading isn't linear, so doing it per pixel first made detailed areas (foliage, text,
+    // a red logo on white) brighter and paler than a plain area that gives off the same light.
     void Mirror(ScreenState s)
     {
         int w = s.W, h = s.H;
         if (lin.Length != w * h * 3) { lin = new float[w * h * 3]; tmp = new float[w * h * 3]; }
-        float x0 = crop.X, y0 = crop.Y, cw = w - 2 * crop.X, ch = h - 2 * crop.Y;
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                var g = Grade(Canvas.SampleArray(s.Px, w, h, x0 + (x + 0.5f) / w * cw, y0 + (y + 0.5f) / h * ch));
-                int o = (y * w + x) * 3;
-                lin[o] = Srgb.Linear(g.R); lin[o + 1] = Srgb.Linear(g.G); lin[o + 2] = Srgb.Linear(g.B);
-            }
+        for (int i = 0; i < w * h; i++)
+        {
+            var p = s.Px[i];
+            tmp[i * 3] = Srgb.Linear(p.R); tmp[i * 3 + 1] = Srgb.Linear(p.G); tmp[i * 3 + 2] = Srgb.Linear(p.B);
+        }
+        if (crop.X == 0 && crop.Y == 0) Array.Copy(tmp, lin, lin.Length);
+        else Stretch(tmp, lin, w, h, crop.X, crop.Y);
         // separable box average; radius as a share of the screen (Small / Medium / Large)
         float frac = area.Index switch { 0 => 0.01f, 1 => 0.025f, _ => 0.05f };
         int rx = Math.Max(0, (int)MathF.Round(frac * w)), ry = Math.Max(0, (int)MathF.Round(frac * h * 16 / 9));
         Box(lin, tmp, w, h, rx, true);
         Box(tmp, target, w, h, ry, false);
+        for (int o = 0; o < target.Length; o += 3)
+        {
+            var g = Grade(new Rgba(Srgb.Enc(target[o]), Srgb.Enc(target[o + 1]), Srgb.Enc(target[o + 2])));
+            target[o] = g.R; target[o + 1] = g.G; target[o + 2] = g.B;
+        }
+    }
+
+    // the picture inside the letterbox bars, stretched over the whole grid (bilinear, linear light)
+    static void Stretch(float[] src, float[] dst, int w, int h, int cx, int cy)
+    {
+        float cw = w - 2 * cx, ch = h - 2 * cy;
+        for (int y = 0; y < h; y++)
+        {
+            float fy = Math.Clamp((y + 0.5f) / h * ch - 0.5f, 0, ch - 1);
+            int y0 = (int)fy, y1 = Math.Min(y0 + 1, (int)ch - 1);
+            fy -= y0;
+            for (int x = 0; x < w; x++)
+            {
+                float fx = Math.Clamp((x + 0.5f) / w * cw - 0.5f, 0, cw - 1);
+                int x0 = (int)fx, x1 = Math.Min(x0 + 1, (int)cw - 1);
+                fx -= x0;
+                int a = ((cy + y0) * w + cx + x0) * 3, b = ((cy + y0) * w + cx + x1) * 3;
+                int e = ((cy + y1) * w + cx + x0) * 3, f = ((cy + y1) * w + cx + x1) * 3, o = (y * w + x) * 3;
+                for (int k = 0; k < 3; k++)
+                {
+                    float top = src[a + k] + (src[b + k] - src[a + k]) * fx, bot = src[e + k] + (src[f + k] - src[e + k]) * fx;
+                    dst[o + k] = top + (bot - top) * fy;
+                }
+            }
+        }
     }
 
     static void Box(float[] src, float[] dst, int w, int h, int r, bool horizontal)
@@ -849,9 +879,11 @@ sealed class ScreenFx : Effect
         float m = MathF.Max(col.R, MathF.Max(col.G, col.B));
         if (g != 1 && m > 0)
         {
-            // scale all three together and stop at the brightest channel's limit: clipping each one on its own
-            // turned bright colours paler and shifted their hue (orange towards yellow, sky blue towards white)
-            float kk = MathF.Min(g, 1 / m);
+            // Scale all three together: clipping each one on its own turned bright colours paler and shifted their hue
+            // (orange towards yellow, sky blue towards white). Above 1 the boost eases off towards full brightness
+            // instead of stopping dead: at 3 a hard stop made everything over a third of full equally bright, which
+            // flattened the picture. Dark parts still get the whole boost, and white stays white.
+            float kk = g < 1 ? g : g / (1 + (g - 1) * m);
             col = new Rgba(col.R * kk, col.G * kk, col.B * kk);
             m *= kk;
         }
