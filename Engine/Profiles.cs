@@ -128,6 +128,7 @@ public sealed class AppConfig
     public List<AutoRule> Rules = new();                  // automation, checked top to bottom
     public Playlist Playlist = new();                   // sensor keys pinned on the Monitoring page                 // shared fan curves (lock the AppConfig to change)
     public List<string> Favourites = new();               // effect ids starred on the Effects page
+    public bool HeadsetLowWarn = true;                    // tray warning when the headset battery is low
     public List<LedZone> Zones = new();                   // named groups of LEDs, made by box-selecting on the canvas
     public List<Profile> Profiles = new();
 

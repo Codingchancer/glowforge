@@ -21,7 +21,7 @@ sealed class MainForm : Form, IApiHost
     PlayerBar player;
     string statusTipText;
     Control lightingPage;
-    enum Page { Lighting, Effects, Devices, Automation, Cooling, Monitoring }
+    enum Page { Lighting, Effects, Devices, Automation, Cooling, Monitoring, Headset }
     EffectsPage effectsPage;
     DevicesPage devicesPage;
     Page page;
@@ -46,6 +46,9 @@ sealed class MainForm : Form, IApiHost
     readonly FanService fans;
     readonly CoolingPanel cooling;
     readonly MonitoringPage monitoring;
+    readonly Headset headset = new();
+    readonly HeadsetPage headsetPage;
+    bool headsetWarned;
     readonly AutomationPage automation;
     readonly NotifyIcon tray;
     readonly System.Windows.Forms.Timer frameTimer = new() { Interval = 33 };
@@ -94,6 +97,9 @@ sealed class MainForm : Form, IApiHost
         cooling = new CoolingPanel(fans, cfg) { Dock = DockStyle.Fill, Visible = false };
         monitoring = new MonitoringPage(fans, cfg) { Dock = DockStyle.Fill, Visible = false, CoolingVisible = () => cooling.Visible };
         monitoring.Changed += MarkDirty;
+        headsetPage = new HeadsetPage(headset, cfg) { Dock = DockStyle.Fill, Visible = false };
+        headsetPage.Changed += MarkDirty;
+        headset.Changed += () => { if (IsHandleCreated) BeginInvoke(HeadsetWarn); };
         cooling.MonitoringVisible = () => monitoring.Visible;
         automation = new AutomationPage(cfg, cooling.SensorName, () => fans.Temps) { Dock = DockStyle.Fill, Visible = false };
         automation.Changed += MarkDirty;
@@ -109,6 +115,7 @@ sealed class MainForm : Form, IApiHost
         // docking: the last added is laid out first, so the player bar spans the full width
         Controls.Add(cooling);
         Controls.Add(monitoring);
+        Controls.Add(headsetPage);
         Controls.Add(automation);
         Controls.Add(effectsPage);
         Controls.Add(devicesPage);
@@ -401,7 +408,7 @@ sealed class MainForm : Form, IApiHost
         var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
         var menu = BuildSettingsMenu();
         settings.Click += (_, _) => menu.Show(settings, new Point(settings.Width, 0));
-        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Automation, "\uE945", "Automation", automation), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling), (Page.Monitoring, "\uE9D9", "Monitoring", monitoring) };
+        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Automation, "\uE945", "Automation", automation), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling), (Page.Monitoring, "\uE9D9", "Monitoring", monitoring), (Page.Headset, "\uE7F6", "Headset", headsetPage) };
         // docked to the top: the last added is laid out first, so add bottom-up
         foreach (var (pg, glyph, name, view) in order.Reverse())
         {
@@ -1397,6 +1404,17 @@ sealed class MainForm : Form, IApiHost
         return null;
     });
 
+    // once per low spell: warns at 15% on battery, re-armed by charging or going above 20%
+    void HeadsetWarn()
+    {
+        var s = headset.State;
+        if (!s.Online || s.Battery < 0) return;
+        if (s.Charging || s.Battery > 20) { headsetWarned = false; return; }
+        if (s.Battery > 15 || headsetWarned || !cfg.HeadsetLowWarn) return;
+        headsetWarned = true;
+        tray.ShowBalloonTip(8000, "Headset battery low", $"{s.Name} is at {s.Battery}%. About {Headset.HoursLeft(s.Battery)} hours left: plug it in soon.", ToolTipIcon.Warning);
+    }
+
     void Shutdown()
     {
         if (shutDown) return;
@@ -1406,6 +1424,7 @@ sealed class MainForm : Form, IApiHost
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionEnding -= OnSessionEnding;
         fans.Dispose();
+        headset.Dispose();
         frameTimer.Stop(); slowTimer.Stop();
         saveTimer.Stop();
         SaveNow();
