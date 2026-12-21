@@ -42,6 +42,9 @@ sealed class EffectsPage : DockPanel
             chip.Click += (_, _) => { category = (string)chip.Tag; Filter(); };
             chips.Controls.Add(chip);
         }
+        // HRow places controls by their own size, which an AutoSize FlowLayoutPanel only gets once it's laid out
+        // (it stayed 200x100 and was centred above the 36 px row, so the chips were cut off): size it to its buttons
+        chips.Size = chips.PreferredSize;
         // the chips get a row of their own: with ten of them, title and search on one row didn't fit the narrowest window
         var head = new HRow { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bg, Margin = new Padding(0), RightFrom = search };
         head.Controls.AddRange(new Control[] { title, search });
