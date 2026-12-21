@@ -129,7 +129,8 @@ public sealed class LightEngine : IDisposable
         var names = new List<string>();
         foreach (var drv in new Drivers.IRgbDriver[]
                  { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesDriver(),
-                   new Drivers.GoveeDriver(), new Drivers.LifxDriver(), new Drivers.NanoleafDriver() })
+                   new Drivers.GoveeDriver(), new Drivers.LifxDriver(), new Drivers.NanoleafDriver(),
+                   new Drivers.CorsairSdkDriver(), new Drivers.MysticLightDriver(), new Drivers.AuraDriver(), new Drivers.LogitechSdkDriver() })
         {
             try
             {
@@ -177,13 +178,15 @@ public sealed class LightEngine : IDisposable
         DevicesChanged?.Invoke();
     }
 
-    static string ConflictingApps()
+    string ConflictingApps()
     {
         var hits = new List<string>();
-        foreach (var (proc, name) in new[] { ("SignalRgb", "SignalRGB"), ("SignalRgbService", "the SignalRGB service"), ("VortxEngine", "SignalRGB"), ("iCUE", "iCUE"), ("RGBFusion", "RGB Fusion"), ("GigabyteControlCenter", "Gigabyte Control Center"), ("OpenRGB", "OpenRGB") })
+        foreach (var (proc, name) in new[] { ("SignalRgb", "SignalRGB"), ("SignalRgbService", "the SignalRGB service"), ("VortxEngine", "SignalRGB"), ("RGBFusion", "RGB Fusion"), ("GigabyteControlCenter", "Gigabyte Control Center"), ("OpenRGB", "OpenRGB") })
         {
             try { if (Process.GetProcessesByName(proc).Length > 0) hits.Add(name); } catch { }
         }
+        // iCUE only fights GlowForge when GlowForge isn't going through it
+        try { if (!Config.Icue && Process.GetProcessesByName("iCUE").Length > 0) hits.Add("iCUE"); } catch { }
         return hits.Count == 0 ? null : string.Join(" and ", hits.Distinct());
     }
 
