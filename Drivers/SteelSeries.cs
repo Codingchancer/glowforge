@@ -21,7 +21,7 @@ public sealed class SteelSeriesDriver : IRgbDriver
     string addr;
     RgbDevice dev;
     uint[] last;
-    long nextSend, nextBeat;
+    double nextSend, nextBeat;
 
     // where GG listens, or null when it isn't installed or running
     static string Address()
@@ -59,7 +59,7 @@ public sealed class SteelSeriesDriver : IRgbDriver
         AutoOn = false;
         if (!cfg.SteelSeries)
         {
-            if (!cfg.SteelSeriesAuto || !KeyboardPlugged()) return list;
+            if (!cfg.SteelSeriesAuto || !KeyboardPlugged() || SteelSeriesApexDriver.Active) return list;   // the USB driver has it
             AutoOn = true;
         }
         addr = Address();
@@ -95,10 +95,10 @@ public sealed class SteelSeriesDriver : IRgbDriver
     public bool Send(RgbDevice d, uint[] colors)
     {
         if (addr == null || d != dev) return false;
-        long now = Environment.TickCount64;
+        double now = DriverHelp.NowMs();
         bool same = last != null && colors.AsSpan().SequenceEqual(last);
         if (same && now < nextBeat) return false;
-        if (now < nextSend) return false;   // GG takes ~20 bitmap frames a second
+        if (now < nextSend) return false;   // GG takes ~30 bitmap frames a second (the USB driver does 60)
         try
         {
             if (same) Post("game_heartbeat", new { game = Game });
@@ -116,7 +116,7 @@ public sealed class SteelSeriesDriver : IRgbDriver
         }
         catch (HttpRequestException ex) { throw new IOException("SteelSeries GG stopped answering", ex); }
         catch (TaskCanceledException ex) { throw new IOException("SteelSeries GG stopped answering", ex); }
-        nextSend = now + 50;
+        nextSend = now + 32;
         nextBeat = now + 10000;
         return true;
     }

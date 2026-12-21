@@ -29,7 +29,7 @@ public sealed class ChromaDriver : IRgbDriver
     static readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(2) };
     string uri;
     readonly Dictionary<RgbDevice, (string Kind, string Effect, int Rows, int Cols, uint[] Last)> devs = new();
-    long nextBeat, nextSend;
+    double nextBeat, nextSend;
 
     // Razer-made products that Synapse lights through Chroma Link (cases and other "Chroma Link" products get the
     // SDK's 5 virtual LEDs; the first is the colour of the whole product). USB product id, kind, name.
@@ -48,6 +48,7 @@ public sealed class ChromaDriver : IRgbDriver
         try
         {
             var pids = HidDevice.Enumerate(0x1532).Select(h => h.Pid).ToHashSet();
+            pids.ExceptWith(RazerHidDriver.ActivePids);   // driven over USB already: no Synapse session for it
             return AutoProducts.Where(p => pids.Contains(p.Pid)).Select(p => (p.Kind, p.Name)).ToList();
         }
         catch { return new(); }
@@ -104,7 +105,7 @@ public sealed class ChromaDriver : IRgbDriver
         if (uri == null) return false;
         (string Kind, string Effect, int Rows, int Cols, uint[] Last) s;
         lock (devs) if (!devs.TryGetValue(d, out s)) return false;
-        long now = Environment.TickCount64;
+        double now = DriverHelp.NowMs();
         if (now >= nextBeat)
         {
             nextBeat = now + 5000;
@@ -128,7 +129,7 @@ public sealed class ChromaDriver : IRgbDriver
         return true;
     }
 
-    public void Flush() => nextSend = Environment.TickCount64 + 33;
+    public void Flush() => nextSend = DriverHelp.NowMs() + 32;
 
     public void Close()
     {

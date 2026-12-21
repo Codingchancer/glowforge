@@ -33,13 +33,12 @@ public sealed class FuryRamDriver : IRgbDriver
     readonly List<int> slots = new();
     readonly Dictionary<(int, byte), byte> cache = new();   // what each stick's registers hold, so only changes are written
     RgbDevice dev;
-    long nextSend;
     bool sentOnce;
 
     public List<RgbDevice> Detect(AppConfig cfg)
     {
         var list = new List<RgbDevice>();
-        slots.Clear(); cache.Clear(); dev = null; bus = null; sentOnce = false;
+        slots.Clear(); cache.Clear(); dev = null; bus = null; sentOnce = false; gap = 0; cleanFrames = 0; applyDone = nextSend = 0;
         if (!cfg.Ram || !OperatingSystem.IsWindows() || !FanService.IsAdmin) return list;
         try { Find(); }
         catch (Exception ex) { DevLog.Write("RAM: SMBus not available: " + ex.Message); slots.Clear(); }
@@ -124,35 +123,47 @@ public sealed class FuryRamDriver : IRgbDriver
         return false;
     }
 
-    // Pause between register writes inside a transaction. It starts at none (the registers are only latched by
-    // the closing 0x44), grows by 1 ms whenever the controller misses a write and shrinks again after a long run
-    // of clean frames, so each kit settles at the fastest pace it keeps up with.
-    int gap;
-    int cleanFrames;
-    long applyDone;   // the controller wants ~10 ms after the closing write before the next transaction
+    // Pause between register writes inside a transaction, in milliseconds. It starts at none. A write the
+    // controller doesn't take (NACK) is retried every 0.5 ms for up to ~12 ms: right after the opening 0x53 the
+    // controller is busy for a moment (OpenRGB waits a flat 10 ms there), and polling gets going as soon as it's
+    // ready. Only misses in the middle of a transaction grow the gap (0.25 ms steps, at most 2 ms); clean frames
+    // shrink it again. All pauses are exact waits (DriverHelp.Wait); Thread.Sleep(1) lasts ~15.6 ms on Windows.
+    // (21 Dec: with a 5 ms gap after every miss the brother's stick managed only ~10 frames/s.)
+    double gap;
+    int cleanFrames, frameMisses, statMisses;
+    bool opening;       // the next write is the first one after the opening 0x53: busy answers are expected there
+    double applyDone;   // the controller wants a moment after the closing write before the next transaction
+    // OpenRGB waits 10 ms. With ~7.7 ms of writes that caps a frame at ~49/s (measured 21 Dec), so 8 ms are kept: a
+    // controller that is still busy answers the next opening write with a NACK, which Put polls through.
+    const double ApplyMs = 8;
+    double nextSend;
     bool force;
 
-    // exit or sleep: the black frame must not be held back by the ~60 fps pacing (the last frame went out moments
-    // ago, so it nearly always would be) or by game mode, or the sticks stay lit after GlowForge has closed
+    // exit or sleep: the black frame must not be held back by the pacing (the last frame went out moments ago) or
+    // by game mode, or the sticks stay lit after GlowForge has closed. Send waits out the apply pause itself.
     public void ResetThrottle()
     {
         nextSend = 0;
-        long wait = applyDone - Environment.TickCount64;
-        if (wait > 0) Thread.Sleep((int)Math.Min(wait, 10));
-        applyDone = 0;
         force = true;
     }
 
     void Put(int slot, byte reg, byte val)
     {
-        if (gap > 0) Thread.Sleep(gap);
+        bool first = opening;
+        opening = false;
+        if (gap > 0 && !first) DriverHelp.Wait(gap);
         byte addr = (byte)(Base + slot);
         if (bus.i2c_smbus_write_byte_data(addr, reg, val) >= 0) return;
-        // missed: slow down (300 clean frames bring the pace back), then retry
-        gap = Math.Min(gap + 1, 10);
-        cleanFrames = -1;
-        Thread.Sleep(10);
-        if (!Write(bus, addr, reg, val)) throw new IOException($"RAM slot {slot + 1} stopped answering");
+        for (int i = 0; i < 24; i++)
+        {
+            DriverHelp.Wait(0.5);
+            if (bus.i2c_smbus_write_byte_data(addr, reg, val) >= 0)
+            {
+                if (!first) frameMisses++;
+                return;
+            }
+        }
+        throw new IOException($"RAM slot {slot + 1} stopped answering");
     }
 
     // one register on every stick, only where it changes
@@ -176,9 +187,11 @@ public sealed class FuryRamDriver : IRgbDriver
     {
         if (d != dev || bus == null) return false;
         if (sentOnce && GameMode.Active && !force) return false;   // no SMBus traffic while a game is in front
-        long now = Environment.TickCount64;
-        if (now < nextSend || now < applyDone) return false;
-        nextSend = now + 16;                                    // at most ~60 frames a second
+        double now = DriverHelp.NowMs();
+        if (now < nextSend) return false;                       // at most ~60 frames a second
+        // the last transaction is still being applied: wait the rest of its ~10 ms here (at most 10 ms, on this
+        // driver's own thread) instead of dropping the frame, so frames come out evenly
+        if (now < applyDone) { DriverHelp.Wait(applyDone - now); now = DriverHelp.NowMs(); }
         // nothing changed since the last frame: no SMBus traffic at all
         bool any = !sentOnce;
         for (int s = 0; s < slots.Count && !any; s++)
@@ -191,6 +204,9 @@ public sealed class FuryRamDriver : IRgbDriver
                    || !cache.TryGetValue((s, (byte)(RegRed + 3 * i + 2)), out byte b) || b != DriverHelp.B(c);
             }
         if (!any) return false;
+        // the engine already paces frames at its frame rate; this only stops bursts. A 15.5 ms gate here dropped every
+        // frame whose wake-up came a little early (scheduling jitter), ~20% of them: 49 instead of 60 frames/s.
+        nextSend = now + 10;
         if (!sentOnce)
         {
             // index 0 on every stick: each one shows its own colours, no synced hardware effect
@@ -201,7 +217,11 @@ public sealed class FuryRamDriver : IRgbDriver
             All(RegApply, End);
             Thread.Sleep(10);
         }
+        double t0 = DriverHelp.NowMs();
+        frameMisses = 0;
+        opening = true;
         All(RegApply, Begin);
+        opening = true;
         Set(RegMode, _ => ModeDirect);
         for (int i = 0; i < LedsPerStick; i++)
         {
@@ -214,11 +234,28 @@ public sealed class FuryRamDriver : IRgbDriver
         Set(RegBright, _ => 100);
         Set(RegSlots, _ => (byte)Math.Min(slots.Count, 4));
         All(RegApply, End);
-        applyDone = Environment.TickCount64 + 10;
+        applyDone = DriverHelp.NowMs() + ApplyMs;
+        Measure(applyDone - ApplyMs - t0);
         sentOnce = true;
         force = false;
-        if (gap > 0 && ++cleanFrames >= 300) { gap--; cleanFrames = 0; }
+        statMisses += frameMisses;
+        if (frameMisses > 2) { gap = Math.Min(gap + 0.25, 2); cleanFrames = 0; }
+        else if (gap > 0 && ++cleanFrames >= 30) { gap = Math.Max(0, gap - 0.25); cleanFrames = 0; }
         return true;
+    }
+
+    // for the first minute: how fast the SMBus really is on this PC, in devices.log (every 10 s)
+    double statFrom, statMs;
+    int statFrames, statLogs;
+    void Measure(double ms)
+    {
+        double now = DriverHelp.NowMs();
+        if (statLogs >= 6) return;
+        if (statFrom == 0) statFrom = now;
+        statFrames++; statMs += ms;
+        if (now - statFrom < 10000) return;
+        DevLog.Write($"RAM: {statFrames * 1000 / (now - statFrom):0.#} frames/s, {statMs / statFrames:0.0} ms of SMBus writes per frame + {ApplyMs} ms apply, write gap {gap:0.##} ms, {statMisses} missed writes");
+        statFrom = now; statFrames = 0; statMs = 0; statMisses = 0; statLogs++;
     }
 
     public void Close()

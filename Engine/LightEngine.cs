@@ -128,7 +128,7 @@ public sealed class LightEngine : IDisposable
         var list = new List<RgbDevice>();
         var names = new List<string>();
         foreach (var drv in new Drivers.IRgbDriver[]
-                 { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesDriver(),
+                 { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.RazerHidDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesApexDriver(), new Drivers.SteelSeriesDriver(),
                    new Drivers.GoveeDriver(), new Drivers.LifxDriver(), new Drivers.NanoleafDriver(),
                    new Drivers.CorsairSdkDriver(), new Drivers.MysticLightDriver(), new Drivers.AuraDriver(), new Drivers.LogitechSdkDriver(),
                    new Drivers.PluginDriver(), new Drivers.FuryRamDriver() })
