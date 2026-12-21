@@ -15,6 +15,9 @@ public sealed class MouseState
     public int Battery = -1;
     public bool Charging;
     public int Dpi = -1;
+    public int RatedHours = LogiMouse.RatedHours;   // the maker's battery life figure, for "hours left"
+    public string App = "G HUB";                   // where the mouse's own settings are made
+    public int HoursLeft => Math.Max(0, Battery) * RatedHours / 100;
 }
 
 public sealed class LogiMouse : IDisposable
@@ -44,7 +47,7 @@ public sealed class LogiMouse : IDisposable
 
     void Update(Action<MouseState> change)
     {
-        var s = new MouseState { Found = State.Found, Online = State.Online, Name = State.Name, Battery = State.Battery, Charging = State.Charging, Dpi = State.Dpi };
+        var s = new MouseState { Found = State.Found, Online = State.Online, Name = State.Name, Battery = State.Battery, Charging = State.Charging, Dpi = State.Dpi, RatedHours = State.RatedHours, App = State.App };
         change(s);
         State = s;
         Changed?.Invoke();

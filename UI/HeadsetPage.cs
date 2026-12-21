@@ -11,9 +11,10 @@ sealed class HeadsetPage : DockPanel
     static readonly (int Min, string Text)[] AutoOff = { (0, "Never"), (5, "5 minutes"), (10, "10 minutes"), (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour") };
 
     readonly Headset hs;
-    readonly LogiMouse mouse;
+    readonly Mice mouse;
     readonly BatteryGauge mouseGauge = new() { Dock = DockStyle.Top, Height = 132, AccessibleName = "Mouse battery", Glyph = "\uE962" };
     readonly Label dpiLine = new() { Dock = DockStyle.Top, Height = 34, TextAlign = ContentAlignment.MiddleLeft, Font = Theme.Big };
+    readonly Label appNote = new() { Dock = DockStyle.Top, Height = 44, Tag = "dim" };
     readonly AppConfig cfg;
     readonly BatteryGauge gauge = new() { Dock = DockStyle.Top, Height = 132, AccessibleName = "Headset battery", Glyph = "\uE7F6" };
     readonly Slider sidetone = new() { Dock = DockStyle.Top, Caption = "Hear your own voice (sidetone)", Minimum = 0, Maximum = 100 };
@@ -24,10 +25,10 @@ sealed class HeadsetPage : DockPanel
     bool loading;
     public event Action Changed;
 
-    public HeadsetPage(Headset headset, LogiMouse logiMouse, AppConfig config)
+    public HeadsetPage(Headset headset, Mice mice, AppConfig config)
     {
         hs = headset;
-        mouse = logiMouse;
+        mouse = mice;
         cfg = config;
         BackColor = Theme.Bg;
         Padding = new Padding(20, 14, 20, 6);
@@ -78,7 +79,7 @@ sealed class HeadsetPage : DockPanel
         hsCard.Controls.Add(gauge);
         settings.AddRange(new Control[] { sidetone, autoOff, offLabel });
 
-        msCard.Controls.Add(new Label { Text = "DPI steps and buttons live in the mouse's own memory and are set in G HUB. GlowForge leaves them alone.", Dock = DockStyle.Top, Height = 44, Tag = "dim" });
+        msCard.Controls.Add(appNote);
         msCard.Controls.Add(dpiLine);
         msCard.Controls.Add(Divider());
         msCard.Controls.Add(mouseGauge);
@@ -119,9 +120,10 @@ sealed class HeadsetPage : DockPanel
     {
         var m = mouse.State;
         mouseGauge.Show(m.Name, m.Online, m.Battery, m.Charging,
-            !m.Found ? "No LIGHTSPEED mouse receiver found. Plug it in and the mouse shows up here."
+            !m.Found ? "No wireless mouse found (Logitech LIGHTSPEED or Razer Viper V3 Pro). Plug in its receiver and it shows up here."
             : !m.Online ? "The mouse is asleep or off. Move it and it shows up here."
-            : Left(LogiMouse.HoursLeft(m.Battery), m.Charging));
+            : Left(m.HoursLeft, m.Charging));
+        appNote.Text = $"DPI steps and buttons live in the mouse's own memory and are set in {m.App}. GlowForge leaves them alone.";
         dpiLine.Text = m.Online && m.Dpi > 0 ? $"{m.Dpi} DPI" : "DPI: –";
         dpiLine.ForeColor = m.Online ? Theme.Text : Theme.Off;
     }
