@@ -80,6 +80,8 @@ public sealed class PluginDriver : IRgbDriver
         return p.Render(colors);
     }
 
+    public void ResetThrottle() { lock (devs) foreach (var p in devs.Values) p.ResetThrottle(); }
+
     public void Close()
     {
         lock (devs)
@@ -235,7 +237,6 @@ public sealed class PluginDevice
         long now = Environment.TickCount64;
         if (now < nextAt || (last != null && colors.AsSpan().SequenceEqual(last))) return false;
         nextAt = now + gapMs;
-        last = (uint[])colors.Clone();
         for (int i = 0; i < colors.Length && i * 3 + 2 < colorArray.Length; i++)
         {
             uint c = colors[i];
@@ -246,6 +247,8 @@ public sealed class PluginDevice
         try
         {
             js.Invoke(render, colorArray);
+            // only a frame the plugin took counts as shown: after an error the same colours are tried again
+            last = (uint[])colors.Clone();
             errors = 0;
             return true;
         }
@@ -256,6 +259,9 @@ public sealed class PluginDevice
             return false;
         }
     }
+
+    // the black frame at exit goes out even if a frame went out a moment ago
+    public void ResetThrottle() => nextAt = 0;
 
     public void Stop()
     {

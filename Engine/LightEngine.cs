@@ -128,7 +128,7 @@ public sealed class LightEngine : IDisposable
         var list = new List<RgbDevice>();
         var names = new List<string>();
         foreach (var drv in new Drivers.IRgbDriver[]
-                 { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesDriver(),
+                 { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.RazerHidDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesApexDriver(), new Drivers.SteelSeriesDriver(),
                    new Drivers.GoveeDriver(), new Drivers.LifxDriver(), new Drivers.NanoleafDriver(),
                    new Drivers.CorsairSdkDriver(), new Drivers.MysticLightDriver(), new Drivers.AuraDriver(), new Drivers.LogitechSdkDriver(),
                    new Drivers.PluginDriver(), new Drivers.FuryRamDriver() })
@@ -725,8 +725,7 @@ public sealed class LightEngine : IDisposable
                 try
                 {
                     var off = new uint[d.LedCount];
-                    if (d.Driver is Drivers.GigabyteGpuDriver g) g.ResetThrottle();
-                    if (d.Driver is Drivers.GigabyteFusion2Driver f) f.ResetThrottle();
+                    d.Driver?.ResetThrottle();
                     if (d.Driver != null)
                     {
                         // Chroma takes ~30 updates a second for all devices together: its next device waits a moment

@@ -71,6 +71,17 @@ public sealed class HidDevice : IDisposable
         return !h.IsInvalid;
     }
 
+    // Feature reports only. Windows keeps mouse and keyboard collections for itself, so opening them for reading
+    // or writing fails; a handle with no access rights still sends and reads feature reports (what hidapi does too).
+    public bool OpenForFeatures()
+    {
+        h = CreateFile(Path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        if (!h.IsInvalid) return true;
+        h.Dispose();
+        h = CreateFile(Path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        return !h.IsInvalid;
+    }
+
     public bool SetFeature(byte[] b) => h != null && HidD_SetFeature(h, b, b.Length);
     public bool GetFeature(byte[] b) => h != null && HidD_GetFeature(h, b, b.Length);
     // b[0] = report id; the device answers with its current input report of that id
@@ -183,7 +194,7 @@ public sealed class HidDevice : IDisposable
     [DllImport("hid.dll")] static extern bool HidD_FreePreparsedData(IntPtr p);
     [DllImport("hid.dll")] static extern int HidP_GetCaps(IntPtr p, out HIDP_CAPS caps);
     [DllImport("hid.dll")] static extern bool HidD_GetProductString(SafeFileHandle h, byte[] b, int len);
-    [DllImport("hid.dll")] static extern bool HidD_SetFeature(SafeFileHandle h, byte[] b, int len);
+    [DllImport("hid.dll", SetLastError = true)] static extern bool HidD_SetFeature(SafeFileHandle h, byte[] b, int len);
     [DllImport("hid.dll")] static extern bool HidD_GetFeature(SafeFileHandle h, byte[] b, int len);
     [DllImport("hid.dll")] static extern bool HidD_GetInputReport(SafeFileHandle h, byte[] b, int len);
     [DllImport("setupapi.dll")] static extern IntPtr SetupDiGetClassDevs(ref Guid g, IntPtr e, IntPtr w, int flags);
