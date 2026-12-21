@@ -6,6 +6,10 @@ namespace GlowForge.Drivers;
 
 // Gigabyte RGB Fusion 2 GPU lighting (RTX 4070 SUPER), reached over the card's I2C bus through NVIDIA's own NVAPI.
 // Only whitelisted cards are touched. The "save to card" command (0xAA) is never sent.
+// These cards use the first-generation "Vision" protocol: ONE colour for the whole card, and every write after the
+// 0xAB handshake must be exactly 4 bytes long (mode 88 01 05 63, colour 40 R G B). A wrong length soft-locks the
+// chip until the card loses power (with Fast Startup a normal shutdown doesn't do that), after which every NVAPI
+// transfer to it fails with status -1. The handshake itself is 8 bytes at address 0x71.
 public sealed class GigabyteGpuDriver : IRgbDriver
 {
     public string Name => "Gigabyte GPU (NVAPI)";
@@ -21,14 +25,14 @@ public sealed class GigabyteGpuDriver : IRgbDriver
         (0x4148, "Gigabyte RTX 4070 SUPER Eagle OC Ice"),
     };
     const byte Addr = 0x71;
-    const int Zones = 5;
+    const int Zones = 1;
 
     // a supported card is in the PC but its RGB chip didn't answer at the last scan: the engine retries now and then
     public static volatile bool Missing;
 
     IntPtr gpu;
     uint[] last = new uint[Zones];
-    bool first = true;
+    bool first = true, needMode = true;
     long nextSend;
 
     public List<RgbDevice> Detect(AppConfig cfg)
@@ -44,6 +48,7 @@ public sealed class GigabyteGpuDriver : IRgbDriver
             var card = Cards.FirstOrDefault(c => c.sub == (subId >> 16));
             if (card.name == null) continue;
             gpu = handles[i];
+            needMode = true;
             bool ok = false;
             for (int attempt = 0; attempt < 5 && !ok; attempt++)
             {
@@ -56,8 +61,8 @@ public sealed class GigabyteGpuDriver : IRgbDriver
 
             var d = new RgbDevice { Type = 2, Name = card.name, Vendor = "Gigabyte", Location = "nvapi:gpu" + i, Driver = this };
             d.Zones.Add(new Zone { Name = "GPU", Count = Zones });
-            for (int z = 0; z < Zones; z++) d.LedNames.Add($"GPU zone {z + 1}");
-            d.PreferredSize = new SizeF(60, 8);
+            d.LedNames.Add("GPU");
+            d.PreferredSize = new SizeF(20, 8);
             d.Finish();
             found.Add(d);
             break;
@@ -88,22 +93,16 @@ public sealed class GigabyteGpuDriver : IRgbDriver
         first = false;
         Array.Copy(colors, last, Zones);
 
+        // static mode once, then only the colour: both exactly 4 bytes (see the note at the top)
         bool ok = true;
-        for (int z = 0; z < Zones; z++)
-        {
-            ok &= NvApi.Write(gpu, Addr, new byte[] { 0x88, 0x01, 0x00, 0x63, 0x00, (byte)(z + 1), 0, 0 });
-            byte[] p = z switch
-            {
-                0 or 1 => new byte[] { 0xB0, 0x01, R(last[0]), G(last[0]), B(last[0]), R(last[1]), G(last[1]), B(last[1]) },
-                2 => new byte[] { 0xB1, 0x01, R(last[2]), G(last[2]), B(last[2]), 0, 0, 0 },
-                _ => new byte[] { 0x40, R(last[z]), G(last[z]), B(last[z]), (byte)(z + 1), 0, 0, 0 },
-            };
-            ok &= NvApi.Write(gpu, Addr, p);
-        }
+        if (needMode) ok = NvApi.Write(gpu, Addr, new byte[] { 0x88, 0x01, 0x05, 0x63 });
+        if (ok) needMode = false;
+        ok = ok && NvApi.Write(gpu, Addr, new byte[] { 0x40, R(last[0]), G(last[0]), B(last[0]) });
         if (!ok)
         {
             DevLog.Write("GPU: a colour write failed");
             first = true;   // resend these colours next time instead of treating them as already shown
+            needMode = true;
             throw new IOException("GPU didn't accept the data");
         }
         return true;

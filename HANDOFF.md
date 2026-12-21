@@ -289,6 +289,12 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 - Security: no-prompt admin tasks are only created for a copy under Program Files (`Startup.Protected`), since any program could replace an exe in a user-writable folder. Existing tasks are left alone, so this PC's two tasks still point at `bin\Release` until GlowForge is installed with the new setup.
 - Not tried: the elevated install into Program Files, real Hue lamps, a headset unplug, switching the audio output.
 
+**GPU chip "didn't answer (NVAPI status -1)": likely cause found 21 Dec.** SignalRGB's plugin for this exact card
+(10DE:2783, 1458:4139, address 0x71) uses the first-generation Gigabyte "Vision" protocol: one colour for the whole
+card, 4-byte writes only (mode `88 01 05 63`, colour `40 R G B`); its comment says a wrong write length soft-locks the
+GPU. GlowForge used to send 8-byte multi-zone packets, which matches "found at boot, gone later". Fixed in
+`Drivers/GigabyteGpu.cs`; the chip needs one real power-off (not a Fast Startup shutdown) to unlock, then retest.
+
 ## 7. Open problems and known gaps
 
 1. **The GPU RGB chip isn't answering.** After several force-kills, NVAPI returned -1 on every read and write. A full shutdown with the power off for ~10 s should reset it. Checked on 20 Dec 2026: still -1 on every port, but the PC hadn't been powered off since 19 Dec. Run `--probe --gpu-scan` and confirm before you touch `GigabyteGpu.cs`. 21 Dec: it answered after a normal cold boot, then dropped during the day. GlowForge now logs scans to `devices.log` and retries a missing GPU every 30 s (handshake only), rescanning when it answers.
