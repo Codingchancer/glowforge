@@ -638,20 +638,25 @@ sealed class ScreenFx : Effect
     {
         Array.Clear(binW); Array.Clear(binR); Array.Clear(binG); Array.Clear(binB);
         float total = 0, vsum = 0;
-        foreach (var p in s.Px)
+        int counted = 0;
+        for (int idx = 0; idx < s.Px.Length; idx++)
         {
+            var p = s.Px[idx];
             p.ToHsv(out float h, out float sa, out float v);
+            // letterbox bars (rows black from edge to edge) don't make the scene darker
+            if (v < 0.03f && s.W > 0 && RowIsBar(s, idx / s.W)) continue;
+            counted++;
             vsum += v;
             float w = sa * sa * v;
             total += w;
             int bi = Math.Min(Bins - 1, (int)(h * Bins));
             binW[bi] += w; binR[bi] += p.R * w; binG[bi] += p.G * w; binB[bi] += p.B * w;
         }
-        if (s.Px.Length == 0) return Rgba.Black;
-        float avgV = vsum / s.Px.Length;
+        if (counted == 0) return Rgba.Black;
+        float avgV = vsum / counted;
         // hardly any color on screen (text, grey menus): the average is the honest answer. Kept low, so a colorful
         // video in a window on a dark desktop still wins over the desktop's grey-brown average.
-        if (total < 0.002f * s.Px.Length) return s.Avg;
+        if (total < 0.002f * counted) return s.Avg;
         int best = 0; float bestW = -1;
         for (int i = 0; i < Bins; i++)
         {
@@ -664,6 +669,12 @@ sealed class ScreenFx : Effect
         col.ToHsv(out float hh, out float ss, out float vv);
         // as bright as the screen looks overall, but never darker than the color itself would be in a dim scene
         return Rgba.Hsv(hh, ss, Math.Clamp(MathF.Max(avgV * 1.6f, vv * avgV * 2), 0, vv));
+    }
+
+    static bool RowIsBar(ScreenState s, int y)
+    {
+        for (int x = 0; x < s.W; x++) { var p = s.Px[y * s.W + x]; if (MathF.Max(p.R, MathF.Max(p.G, p.B)) >= 0.03f) return false; }
+        return true;
     }
 
     public override void Render(Canvas c, Ctx k)
@@ -712,7 +723,14 @@ sealed class ScreenFx : Effect
         }
         if (match.Value) col = Match(col);
         float g = gain.Value;
-        if (g != 1) col = new Rgba(MathF.Min(1, col.R * g), MathF.Min(1, col.G * g), MathF.Min(1, col.B * g));
+        if (g != 1)
+        {
+            // scale all three together and stop at the brightest channel's limit: clipping each one on its own
+            // turned bright colours paler and shifted their hue (orange towards yellow, sky blue towards white)
+            float m = MathF.Max(col.R, MathF.Max(col.G, col.B));
+            float k = m <= 0 ? 1 : MathF.Min(g, 1 / m);
+            col = new Rgba(col.R * k, col.G * k, col.B * k);
+        }
         return col;
     }
 }

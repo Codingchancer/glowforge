@@ -329,15 +329,28 @@ public sealed class ScreenInput : IDisposable
     {
         if (s.Px.Length != px.Length) s.Px = new Rgba[px.Length];
         s.W = W; s.H = H;
-        float r = 0, g = 0, b = 0;
         lock (l)
         {
             if (s.Frame == frame && frame != 0) return;   // nothing new since the last snapshot
             s.Frame = frame;
             Array.Copy(px, s.Px, px.Length);
-            foreach (var p in px) { r += p.R; g += p.G; b += p.B; }
         }
-        s.Avg = new Rgba(r / px.Length, g / px.Length, b / px.Length);
+        s.Avg = Average(s.Px, W, H);
+    }
+
+    // The screen's average colour, mixed in linear light (as the eye sees a blur of it), without letterbox bars:
+    // rows that are black from edge to edge (a film in 21:9, a game's cinematic) would only dim the result.
+    static Rgba Average(Rgba[] px, int w, int h)
+    {
+        float r = 0, g = 0, b = 0; int n = 0;
+        for (int y = 0; y < h; y++)
+        {
+            bool bar = true;
+            for (int x = 0; x < w && bar; x++) { var p = px[y * w + x]; bar = MathF.Max(p.R, MathF.Max(p.G, p.B)) < 0.03f; }
+            if (bar) continue;
+            for (int x = 0; x < w; x++) { var p = px[y * w + x]; r += Srgb.Linear(p.R); g += Srgb.Linear(p.G); b += Srgb.Linear(p.B); n++; }
+        }
+        return n == 0 ? Rgba.Black : new Rgba(Srgb.Enc(r / n), Srgb.Enc(g / n), Srgb.Enc(b / n));
     }
 
     public void Dispose() => run = false;

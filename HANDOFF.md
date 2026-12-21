@@ -61,6 +61,11 @@ This file was last brought up to date on **21 Dec 2026, evening** (after PR #2).
   - **When it updates:** only an installed, admin, single-file copy (`Updater.CanUpdate`). Auto waits while game mode is on. A failed download waits for the next check.
   - **Publishing releases:** every release reaches both PCs on its own within 6 h, so only publish builds that have been tried. The setup must be built with `-Version` set to the tag's number, or the installed copy keeps seeing itself as older and reinstalls the same release.
   - **Not tried on Windows yet.**
+- **Screen Ambience colours (21 Dec 2026):**
+  - **Linear-light averaging:** the capture downscale now averages in linear light. On the GPU, the mip texture is `B8G8R8A8_Typeless` with a `UNorm_SRgb` view; if the GPU can't auto-generate sRGB mips, it falls back to the old path. On the CPU, the box average uses a LUT. The average colour is linear too. Before, mixed areas came out too dark and muddy.
+  - **Letterbox bars:** rows that are black from edge to edge no longer dim Main/Average colour.
+  - **Brightness gain:** it scales all three channels together instead of clipping each one, so bright colours keep their hue.
+  - **Still open:** the LED white balance in `ScreenFx.Match` (green ×0.75, blue ×0.85) is tuned for the IT5702 fans and the K70. It is applied to every device, including Razer/SteelSeries/Corsair devices behind their makers' SDKs, which apply their own calibration. Per-device white balance would fix that. Also untried with Windows HDR on: legacy `DuplicateOutput` gives an SDR-converted image.
 - **Lian Li USB devices in general:** GlowForge has no Lian Li lighting driver; the UNI hub driver only does fan speeds and is off by default. Each scan now writes every Lian Li USB device (VID `0CF2`) to `devices.log`, and `--probe` lists HID devices from Lian Li (`0CF2`), Nuvoton (`0416`) and NZXT (`1E71`) too. **Next:** get the model and the probe line from the user, then write a driver for it.
 
 
