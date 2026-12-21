@@ -586,7 +586,8 @@ sealed class CoolingPanel : DockPanel
             bool mine = run?.Header == Header;
             note.Text = mine ? "Calibrating" : ready ? Header.Note : "Not controlled";
             spin.Enabled = ready && run == null;
-            calBtn.Enabled = ready && (run == null || mine);
+            calBtn.Enabled = ready && !Header.IsPump && (run == null || mine);
+            calBtn.Visible = !Header.IsPump;   // a pump is never stopped to measure it
             calBtn.Text = mine ? "Cancel" : "Calibrate";
             calBtn.Glyph = mine ? "\uE711" : "\uE9E9";
             calBtn.Fit();

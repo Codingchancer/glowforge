@@ -43,6 +43,7 @@ public sealed class CorsairK70Driver : IRgbDriver
     public List<RgbDevice> Detect(AppConfig cfg)
     {
         var found = new List<RgbDevice>();
+        if (cfg.Icue) return found;   // iCUE drives Corsair devices then (Settings › iCUE): two drivers would fight
         var dev = HidDevice.Enumerate(0x1B1C).FirstOrDefault(d => Pids.Contains(d.Pid) && d.UsagePage == 0xFFC2 && d.OutLen >= 65);
         if (dev == null || !dev.Open()) return found;
         hid = dev;

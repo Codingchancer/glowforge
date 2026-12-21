@@ -429,42 +429,135 @@ public sealed class SensorInput : IDisposable
 
 // ---------------- Keyboard hook (only installed while a reactive layer is on) ----------------
 
+// Key presses for the key effects, through Raw Input on a thread of its own.
+// A WH_KEYBOARD_LL hook sits in the input chain of every program (a slow hook delays every key press in a game, and
+// Windows drops a hook that misses its timeout); Raw Input only gets a copy of each key event and can't delay any.
+// Only the keyboard is registered: high-rate mice would flood the thread. The old hook is the fallback if Raw Input
+// can't be registered.
 public static class KeyHook
 {
     public static readonly ConcurrentQueue<int> Pressed = new();
-    public static event Action KeyDown;   // raised inside the hook: handlers must return at once
+    public static event Action KeyDown;   // raised on the input thread: handlers must return at once
     static readonly HashSet<int> down = new();
+    static Thread thread;
+    static volatile uint threadId;
     static IntPtr hook;
     static HookProc proc;
+    static WndProc wndProc;
 
-    public static bool Installed => hook != IntPtr.Zero;
+    public static bool Installed => thread != null || hook != IntPtr.Zero;
 
     public static void Install()
     {
-        if (hook != IntPtr.Zero) return;
-        proc = Callback;
+        if (Installed) return;
+        var ready = new ManualResetEventSlim();
+        bool ok = false;
+        thread = new Thread(() =>
+        {
+            Qos.Set(Qos.Level.Eco);
+            threadId = GetCurrentThreadId();
+            IntPtr hwnd = CreateSink();
+            ok = hwnd != IntPtr.Zero;
+            ready.Set();
+            if (!ok) return;
+            while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref msg); DispatchMessage(ref msg); }
+            var rid = new RAWINPUTDEVICE[] { new() { UsagePage = 1, Usage = 6, Flags = RIDEV_REMOVE, Target = IntPtr.Zero } };
+            RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+            DestroyWindow(hwnd);
+        }) { IsBackground = true, Name = "GlowForge keys" };
+        thread.Start();
+        ready.Wait(2000);
+        if (ok) return;
+        thread = null;
+        // fallback: the low-level hook, installed on the calling (UI) thread as before
+        proc = HookCallback;
         hook = SetWindowsHookEx(13, proc, GetModuleHandle(null), 0);
     }
 
     public static void Uninstall()
     {
-        if (hook == IntPtr.Zero) return;
-        UnhookWindowsHookEx(hook);
-        hook = IntPtr.Zero;
-        down.Clear();
+        if (thread != null)
+        {
+            PostThreadMessage(threadId, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
+            thread.Join(1000);
+            thread = null;
+        }
+        if (hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
+        lock (down) down.Clear();
         Pressed.Clear();
     }
 
-    static IntPtr Callback(int code, IntPtr wParam, IntPtr lParam)
+    static void Down(int vk)
+    {
+        bool added;
+        lock (down) added = down.Add(vk);
+        if (added && Pressed.Count < 64) { Pressed.Enqueue(vk); KeyDown?.Invoke(); }
+    }
+
+    static void Up(int vk) { lock (down) down.Remove(vk); }
+
+    // a hidden message-only window that receives WM_INPUT for the keyboard, also while another app has the focus
+    static IntPtr CreateSink()
+    {
+        wndProc = SinkProc;
+        var wc = new WNDCLASSEX
+        {
+            cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(wndProc),
+            hInstance = GetModuleHandle(null),
+            lpszClassName = "GlowForgeKeys",
+        };
+        RegisterClassEx(ref wc);   // fails harmlessly when the class is already registered (a second Install)
+        IntPtr hwnd = CreateWindowEx(0, "GlowForgeKeys", "", 0, 0, 0, 0, 0, new IntPtr(-3) /* HWND_MESSAGE */, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+        if (hwnd == IntPtr.Zero) return IntPtr.Zero;
+        var rid = new RAWINPUTDEVICE[] { new() { UsagePage = 1, Usage = 6, Flags = RIDEV_INPUTSINK, Target = hwnd } };
+        if (!RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>())) { DestroyWindow(hwnd); return IntPtr.Zero; }
+        return hwnd;
+    }
+
+    static readonly byte[] rawBuf = new byte[64];
+
+    static unsafe IntPtr SinkProc(IntPtr hwnd, uint msg, IntPtr w, IntPtr l)
+    {
+        if (msg == 0x00FF /* WM_INPUT */)
+        {
+            uint size = (uint)rawBuf.Length;
+            int header = Marshal.SizeOf<RAWINPUTHEADER>();
+            fixed (byte* p = rawBuf)
+            {
+                if (GetRawInputData(l, 0x10000003 /* RID_INPUT */, (IntPtr)p, ref size, (uint)header) != uint.MaxValue
+                    && *(uint*)p == 1 /* RIM_TYPEKEYBOARD */ && size >= header + 16)
+                {
+                    var kb = (RAWKEYBOARD*)(p + header);
+                    int vk = Vk(kb->VKey, kb->MakeCode, (kb->Flags & 2) != 0 /* RI_KEY_E0 */);
+                    if (vk > 0 && vk < 0xFF)
+                    {
+                        if (kb->Message is 0x100 or 0x104) Down(vk);
+                        else if (kb->Message is 0x101 or 0x105) Up(vk);
+                    }
+                }
+            }
+            return DefWindowProc(hwnd, msg, w, l);
+        }
+        return DefWindowProc(hwnd, msg, w, l);
+    }
+
+    // Raw Input reports Shift, Ctrl and Alt without the side; the key effects light the key that was pressed
+    static int Vk(ushort vk, ushort make, bool e0) => vk switch
+    {
+        0x10 => make == 0x36 ? 0xA1 : 0xA0,   // right / left shift
+        0x11 => e0 ? 0xA3 : 0xA2,             // right / left control
+        0x12 => e0 ? 0xA5 : 0xA4,             // right / left alt
+        _ => vk,
+    };
+
+    static IntPtr HookCallback(int code, IntPtr wParam, IntPtr lParam)
     {
         if (code >= 0)
         {
             int msg = (int)wParam, vk = Marshal.ReadInt32(lParam);
-            if (msg == 0x100 || msg == 0x104)
-            {
-                if (down.Add(vk) && Pressed.Count < 64) { Pressed.Enqueue(vk); KeyDown?.Invoke(); }
-            }
-            else if (msg == 0x101 || msg == 0x105) down.Remove(vk);
+            if (msg == 0x100 || msg == 0x104) Down(vk);
+            else if (msg == 0x101 || msg == 0x105) Up(vk);
         }
         return CallNextHookEx(hook, code, wParam, lParam);
     }
@@ -498,11 +591,40 @@ public static class KeyHook
         };
     }
 
+    const uint RIDEV_REMOVE = 0x1, RIDEV_INPUTSINK = 0x100;
+
+    [StructLayout(LayoutKind.Sequential)] struct RAWINPUTDEVICE { public ushort UsagePage, Usage; public uint Flags; public IntPtr Target; }
+    [StructLayout(LayoutKind.Sequential)] struct RAWINPUTHEADER { public uint Type, Size; public IntPtr Device, WParam; }
+    [StructLayout(LayoutKind.Sequential)] struct RAWKEYBOARD { public ushort MakeCode, Flags, Reserved, VKey; public uint Message, ExtraInformation; }
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WNDCLASSEX
+    {
+        public uint cbSize, style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra, cbWndExtra;
+        public IntPtr hInstance, hIcon, hCursor, hbrBackground;
+        public string lpszMenuName, lpszClassName;
+        public IntPtr hIconSm;
+    }
+
+    delegate IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc fn, IntPtr mod, uint thread);
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassEx(ref WNDCLASSEX wc);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(uint exStyle, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr DefWindowProc(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG msg);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] devices, uint count, uint size);
+    [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr raw, uint cmd, IntPtr data, ref uint size, uint headerSize);
 }
 
 // ---------------- Foreground app (for auto profile switching) ----------------

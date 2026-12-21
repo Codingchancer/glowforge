@@ -35,6 +35,7 @@ public static class Conflicts
         foreach (var (proc, name) in Apps)
         {
             if (proc == "OpenRGB" && cfg.UseOpenRgb) continue;   // GlowForge talks to it
+            if (proc == "iCUE" && cfg.Icue) continue;            // GlowForge goes through its SDK
             Process[] ps;
             try { ps = Process.GetProcessesByName(proc); } catch { continue; }
             foreach (var p in ps)

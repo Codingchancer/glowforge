@@ -588,9 +588,100 @@ sealed class MainForm : Form, IApiHost
         };
         m.Opening += (_, _) => { apiItem.Checked = cfg.ApiEnabled; apiCopy.Visible = cfg.ApiEnabled && api != null; };
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, autoClose, new ToolStripSeparator(), reconnect, argb, wled, e131, hue, chroma, steel, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
+        var gameMode = new ToolStripMenuItem("Game mode: hold GPU lights and read sensors less often in full-screen games") { CheckOnClick = true };
+        gameMode.Click += (_, _) => { cfg.GameMode = gameMode.Checked; MarkDirty(); };
+        m.Opening += (_, _) => gameMode.Checked = cfg.GameMode;
+        var add = BuildAddDevicesMenu(wled, e131, hue, chroma, steel, useOrgb, address);
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, gameMode, autoClose, new ToolStripSeparator(), add, reconnect, argb, test, new ToolStripSeparator(), restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
+    }
+
+    // Settings › Add devices: every way GlowForge reaches lights it has no built-in driver for, grouped by what the
+    // user has to own (lights on the network, a maker's app, a USB hub) so the list stays easy to scan.
+    ToolStripMenuItem BuildAddDevicesMenu(params ToolStripItem[] existing)
+    {
+        var (wled, e131, hue, chroma, steel, useOrgb, address) = (existing[0], existing[1], existing[2], existing[3], existing[4], existing[5], existing[6]);
+        var add = new ToolStripMenuItem("Add devices");
+        ToolStripMenuItem Caption(string text) => new(text) { Enabled = false };
+        ToolStripMenuItem Toggle(string text, Func<bool> get, Action<bool> set)
+        {
+            var i = new ToolStripMenuItem(text) { CheckOnClick = true };
+            i.Click += (_, _) => { set(i.Checked); MarkDirty(); eng.Reconnect(); };
+            add.DropDownOpening += (_, _) => i.Checked = get();
+            return i;
+        }
+
+        var govee = Toggle("Govee lights (turn on LAN Control in the Govee app)", () => cfg.Govee, v => cfg.Govee = v);
+        var lifx = Toggle("LIFX lights", () => cfg.Lifx, v => cfg.Lifx = v);
+        var nano = new ToolStripMenuItem("Nanoleaf panels…");
+        nano.Click += (_, _) => SetUpNanoleaf();
+        add.DropDownOpening += (_, _) => nano.Text = cfg.Nanoleaf.Count > 0 ? $"Nanoleaf panels ({cfg.Nanoleaf.Count} paired)…" : "Nanoleaf panels…";
+
+        var icue = Toggle($"Corsair iCUE (iCUE running, {Drivers.CorsairSdkDriver.Dll} next to GlowForge)", () => cfg.Icue, v => cfg.Icue = v);
+        var msi = Toggle("MSI Mystic Light (MSI Center running)", () => cfg.MysticLight, v => cfg.MysticLight = v);
+        var aura = Toggle("ASUS Aura (Armoury Crate running)", () => cfg.Aura, v => cfg.Aura = v);
+        var ghub = Toggle("Logitech G HUB, one colour for all its devices", () => cfg.LogitechSdk, v => cfg.LogitechSdk = v);
+
+        var hubs = new ToolStripMenuItem("Lian Li UNI hubs and NZXT Kraken coolers (Cooling page, not yet tried on real hardware)") { CheckOnClick = true };
+        hubs.Click += (_, _) => { cfg.FanHubs = hubs.Checked; MarkDirty(); fans.Rediscover(); };
+        add.DropDownOpening += (_, _) => hubs.Checked = cfg.FanHubs;
+
+        var plugins = new ToolStripMenuItem("Open plugins folder");
+        plugins.Click += (_, _) =>
+        {
+            Directory.CreateDirectory(Drivers.PluginDriver.Folder);
+            Process.Start("explorer.exe", Drivers.PluginDriver.Folder);
+        };
+        var pluginCount = Caption("");
+        add.DropDownOpening += (_, _) =>
+        {
+            int n = Drivers.PluginDriver.Files().Length;
+            pluginCount.Text = n == 0 ? "No plugins yet: one .js file per device, see docs\\Plugins.md" : $"{n} plugin file{(n == 1 ? "" : "s")}; rescan after adding one";
+        };
+
+        add.DropDownItems.AddRange(new ToolStripItem[]
+        {
+            Caption("Lights on your network"), hue, govee, lifx, nano, wled, e131,
+            new ToolStripSeparator(),
+            Caption("Through the maker's app"), icue, msi, aura, ghub, chroma, steel,
+            new ToolStripSeparator(),
+            Caption("Fan hubs and AIO coolers"), hubs,
+            new ToolStripSeparator(),
+            Caption("Plugins"), plugins, pluginCount,
+            new ToolStripSeparator(),
+            Caption("Anything OpenRGB supports"), useOrgb, address,
+        });
+        return add;
+    }
+
+    // Settings › Add devices › Nanoleaf: type the controller's address, hold its power button, pair; or forget it.
+    async void SetUpNanoleaf()
+    {
+        if (cfg.Nanoleaf.Count > 0 && Dialog.Confirm(this, "Nanoleaf", $"GlowForge is paired with {string.Join(", ", cfg.Nanoleaf.Select(e => e.Split('|')[0]))}. Forget them? Choose Cancel to pair another one.", "Forget"))
+        {
+            cfg.Nanoleaf.Clear();
+            MarkDirty();
+            eng.Reconnect();
+            return;
+        }
+        var ip = Dialog.Ask(this, "Nanoleaf", "", "Next", "The IP address of your Nanoleaf controller. The Nanoleaf app shows it under the device's settings.");
+        if (string.IsNullOrWhiteSpace(ip)) return;
+        ip = ip.Trim();
+        if (!Dialog.Okay(this, "Pair with Nanoleaf", "Hold the power button on the controller for 5 to 7 seconds, until its lights flash. Then click Pair.", "Pair")) return;
+        player.Status = "  Pairing with Nanoleaf…";
+        var (token, err) = await Drivers.NanoleafDriver.Pair(ip, 30);
+        if (token == null)
+        {
+            player.Status = "";
+            Dialog.Okay(this, "Nanoleaf", $"Pairing didn't work ({err}). Hold the power button until the lights flash, then try again within 30 seconds.", "OK");
+            return;
+        }
+        cfg.Nanoleaf.RemoveAll(e => e.StartsWith(ip + "|"));
+        cfg.Nanoleaf.Add(ip + "|" + token);
+        MarkDirty();
+        eng.Reconnect();
+        player.Status = "  Paired with Nanoleaf: its panels appear under Devices";
     }
 
     ContextMenuStrip BuildTrayMenu()

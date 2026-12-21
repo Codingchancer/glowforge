@@ -130,6 +130,11 @@ public sealed class AppConfig
     public List<string> Wled = new();                     // WLED controllers, by IP address or host name
     public string HueBridge = "", HueUser = "";           // paired Philips Hue bridge (Settings › Philips Hue)
     public bool AutoCloseConflicts = true;                // close SignalRGB, FanControl… that fight over devices
+    public bool Govee, Lifx;                              // find Govee / LIFX lights on the network (Settings › Add devices)
+    public List<string> Nanoleaf = new();                 // paired Nanoleaf controllers: "host|token"
+    public bool Icue, MysticLight, Aura, LogitechSdk;     // makers' SDK bridges (their app must run)
+    public bool FanHubs;                                  // USB fan hubs and AIO coolers on the Cooling page (Settings)
+    public bool GameMode = true;                          // full-screen game in front: hold GPU lights, read sensors less often
     public bool SteelSeries;                              // SteelSeries keyboard through SteelSeries GG (Settings)
     public List<string> Chroma = new();                   // Razer Chroma device kinds the user owns (keyboard, mouse…)
     public bool OrgbServer;                               // share devices with OpenRGB-protocol apps (Settings)

@@ -26,7 +26,8 @@ public sealed class FanHeader
     public float? Rpm, Percent, Temp;
     public bool Software;           // true while GlowForge (not the BIOS) drives it
     public string Note = "";        // why it's at the speed it's at
-    internal ISensor Control, Fan;
+    internal IFanPort Port;
+    public bool IsPump => Port?.IsPump == true;
     internal long SpinUntil;
     internal float LastPct = -1, RiseTemp;
     internal long NoTempSince, LastSetAt, KickSince;
@@ -112,6 +113,11 @@ public sealed class FanService : IDisposable
     string lastFound;                        // what the last Discover() logged
     long nextApply;
     object chip;                             // LHM's fan chip object, for the fan guard
+    List<FanHub> hubs = new();               // USB fan hubs and AIO coolers (under `hw`)
+    volatile bool rediscover;
+
+    // Look for fan headers, hubs and coolers again (Settings › Fan hubs and AIO coolers was switched).
+    public void Rediscover() => rediscover = true;
     volatile bool guarded;
 
     public volatile string Status = "Starting…";
@@ -151,6 +157,7 @@ public sealed class FanService : IDisposable
 
     void Loop()
     {
+        Qos.Set(Qos.Level.Eco);   // a few sensor reads a second: no need for a fast core
         if (!IsAdmin) { MonitorOnly(); return; }
         FanGuard.WaitForPrevious();
         try
@@ -166,10 +173,17 @@ public sealed class FanService : IDisposable
 
         Discover();
         long nextDiscover = Environment.TickCount64 + 10000;
+        int beat = 0;
         while (run)
         {
             FanGuard.Beat();
             HandedBackCheck();
+            if (rediscover)
+            {
+                rediscover = false;
+                RestoreAll();   // everything back to the BIOS / the hubs' own control before the list changes
+                Discover();
+            }
             // nothing found yet (e.g. PawnIO was started after GlowForge): look again every 10 s
             if (Headers.Length == 0 && Environment.TickCount64 >= nextDiscover)
             {
@@ -177,8 +191,14 @@ public sealed class FanService : IDisposable
                 try { lock (hw) { computer.Close(); computer.Open(); } } catch (Exception ex) { Log("reopen failed: " + ex.Message); }
                 Discover();
             }
-            try { Tick(); }
-            catch (Exception ex) { Failed(ex); }
+            // game mode: every other second, unless someone is watching or a fan test needs quick steps. Curves
+            // already change at most every 2 s and lose a sensor only after 5 s, so fans react as before.
+            bool slow = GameMode.Active && !Watching && Calibrating == null && !Headers.Any(h => h.SpinUntil > 0 || h.Kicking);
+            if (!slow || ++beat % 2 == 0)
+            {
+                try { Tick(); }
+                catch (Exception ex) { Failed(ex); }
+            }
             FanGuard.Beat();
             Thread.Sleep(1000);
         }
@@ -241,7 +261,7 @@ public sealed class FanService : IDisposable
         {
             foreach (var h in All(computer.Hardware))
             {
-                h.Update();
+                Update(h);
                 log.AppendLine($"{h.HardwareType} \"{h.Name}\": {h.Sensors.Count(s => s.SensorType == SensorType.Fan)} fans, {h.Sensors.Count(s => s.SensorType == SensorType.Control)} controls, {h.Sensors.Count(s => s.SensorType == SensorType.Temperature)} temps");
                 // only the motherboard's Super I/O chip: GPU fan control is experimental, left alone on purpose
                 if (h.HardwareType != HardwareType.SuperIO) continue;
@@ -252,13 +272,20 @@ public sealed class FanService : IDisposable
                     {
                         Id = c.Identifier.ToString(),
                         Name = c.Name,
-                        Control = c,
-                        Fan = fans.FirstOrDefault(f => f.Index == c.Index),
+                        Port = new LhmFanPort(c, fans.FirstOrDefault(f => f.Index == c.Index)),
                     });
+            }
+            // USB fan hubs and AIO coolers (Settings › Fan hubs and AIO coolers)
+            foreach (var old in hubs) try { old.Dispose(); } catch { }
+            hubs = cfg.FanHubs ? FanHub.Discover() : new List<FanHub>();
+            foreach (var hub in hubs)
+            {
+                log.AppendLine($"USB hub \"{hub.Name}\": {hub.Ports.Count} outputs");
+                foreach (var (id, name, port) in hub.Ports) list.Add(new FanHeader { Id = id, Name = name, Port = port });
             }
         }
         Headers = list.ToArray();
-        foreach (var f in list) log.AppendLine($"  header {f.Name} ({f.Id}) rpm sensor {(f.Fan != null ? f.Fan.Name : "none")}");
+        foreach (var f in list) log.AppendLine($"  header {f.Name} ({f.Id}) rpm sensor {(f.Port is LhmFanPort l ? l.RpmName ?? "none" : "its own")}");
         if (list.Count > 0 && chip == null) log.AppendLine("fan guard not available for this chip");
         // looked for again every 10 s while there are none: only log what's new
         if (log.ToString() != lastFound) Log(lastFound = log.ToString());
@@ -270,6 +297,14 @@ public sealed class FanService : IDisposable
     internal static void Log(string text)
     {
         DevLog.Append("fans.log", $"[{DateTime.Now:HH:mm:ss}] {text}{Environment.NewLine}");
+    }
+
+    // NVIDIA sensors go through NVAPI, like the GPU's RGB chip: one at a time, so a sensor read never lands in the
+    // middle of an I2C colour write (overlapping NVAPI calls are a known source of stutter and failed writes)
+    static void Update(IHardware h)
+    {
+        if (h.HardwareType == HardwareType.GpuNvidia) lock (Drivers.NvApi.IoLock) h.Update();
+        else h.Update();
     }
 
     internal static IEnumerable<IHardware> All(IEnumerable<IHardware> hs)
@@ -294,7 +329,7 @@ public sealed class FanService : IDisposable
             if (computer == null) return temps;
             foreach (var h in All(computer.Hardware))
             {
-                h.Update();
+                Update(h);
                 foreach (var s in h.Sensors)
                 {
                     if (s.Value is not float v || float.IsNaN(v)) continue;
@@ -306,10 +341,25 @@ public sealed class FanService : IDisposable
                     if (h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel && s.Name == "GPU Core") gpu ??= v;
                 }
             }
+            foreach (var hub in hubs)
+            {
+                try { hub.Poll(); }
+                catch (Exception ex) { Log($"{hub.Name}: read failed: {ex.Message}"); }
+                foreach (var (key, name, value) in hub.Temps)
+                {
+                    if (value is not float v) continue;
+                    temps.Add(new TempReading(key, name, v));
+                    all.Add(new SensorReading(key, hub.Name, name, "Temperature", v));
+                }
+                foreach (var (id, name, port) in hub.Ports)
+                {
+                    if (port.Rpm is float r) all.Add(new SensorReading(id + ":rpm", hub.Name, name, "Fan", r));
+                }
+            }
             foreach (var f in Headers)
             {
-                f.Rpm = f.Fan?.Value;
-                f.Percent = f.Control.Value;
+                f.Rpm = f.Port.Rpm;
+                f.Percent = f.Port.Percent;
             }
         }
         if (cpu is float c) temps.Insert(0, new TempReading(CpuKey, "CPU", c));
@@ -359,9 +409,9 @@ public sealed class FanService : IDisposable
         foreach (var f in Headers)
             if (Calibrating?.Header != f) Apply(f, byKey, solver, now);
         // somebody ended the guard: start it again
-        if (Headers.Any(h => h.Software) && !FanGuard.Running) guarded = chip != null && FanGuard.Ensure();
+        if (Headers.Any(h => h.Software && h.Port.Guarded) && !FanGuard.Running) guarded = chip != null && FanGuard.Ensure();
         Status = $"{Headers.Length} fan headers · {Headers.Count(h => h.Software)} controlled by GlowForge"
-            + (Headers.Any(h => h.Software) && !guarded ? " · ⚠ the fan guard isn't running" : "");
+            + (Headers.Any(h => h.Software && h.Port.Guarded) && !guarded ? " · ⚠ the fan guard isn't running" : "");
     }
 
     float? PercentOf(string id) => Headers.FirstOrDefault(h => h.Id == id) is { } h ? (h.Software && h.LastPct >= 0 ? h.LastPct : h.Percent) : null;
@@ -377,7 +427,7 @@ public sealed class FanService : IDisposable
 
         // calibration tells how low this fan can go and still turn: stay a little above that
         var cal = s.Cal is { NoFan: false, NoControl: false } c ? c : null;
-        float floor = Math.Max(HardMin, Math.Max(s.Min, cal != null ? Math.Min(100, cal.StopPct + 5) : 0));
+        float floor = Math.Max(f.Port.MinPercent, Math.Max(s.Min, cal != null ? Math.Min(100, cal.StopPct + 5) : 0));
         float target;
         switch (s.Mode)
         {
@@ -419,7 +469,7 @@ public sealed class FanService : IDisposable
                 break;
             }
             default:
-                if (f.Software) { f.Control.Control.SetDefault(); f.Software = false; FanGuard.Save(chip); }
+                if (f.Software) { f.Port.SetDefault(); f.Software = false; FanGuard.Save(chip); }
                 f.LastPct = -1;
                 f.Kicking = false;
                 f.Note = "BIOS curve";
@@ -458,15 +508,16 @@ public sealed class FanService : IDisposable
 
     void Set(FanHeader f, float pct)
     {
-        var ctl = f.Control.Control;
+        var port = f.Port;
+        if (port.IsPump) pct = Math.Max(pct, port.MinPercent);   // also during a spin test or when a curve asks for less
         // re-send when the value changed, or when something (sleep, BIOS) took the header back from us
-        if (!f.Software || ctl.ControlMode != ControlMode.Software || Math.Abs(f.LastPct - pct) >= 1)
+        if (!f.Software || !port.InSoftware || Math.Abs(f.LastPct - pct) >= 1)
         {
             // the guard must be on duty before the BIOS loses this fan
-            if (!f.Software) guarded = chip != null && FanGuard.Ensure();
+            if (!f.Software && port.Guarded) guarded = chip != null && FanGuard.Ensure();
             if (suspended || !run) return;   // starting the guard can take seconds: sleep or exit may have begun
-            ctl.SetSoftware(pct);
-            if (!f.Software) guarded &= FanGuard.Save(chip);
+            port.SetSoftware(pct);
+            if (!f.Software && port.Guarded) guarded &= FanGuard.Save(chip);
         }
         f.Software = true;
         f.LastPct = pct;
@@ -555,7 +606,7 @@ public sealed class FanService : IDisposable
 
     public bool StartCalibration(FanHeader f)
     {
-        if (!Ready || Calibrating != null) return false;
+        if (!Ready || Calibrating != null || f.IsPump) return false;   // a pump is never stopped to find its minimum
         Calibrating = new CalibrationRun { Header = f, StartTemp = float.NaN };
         nextApply = 0;
         return true;
@@ -699,7 +750,7 @@ public sealed class FanService : IDisposable
             Monitor.TryEnter(hw, 3000, ref got);   // if the fan thread is stuck, restore anyway
             foreach (var f in Headers)
             {
-                try { if (f.Software) f.Control.Control.SetDefault(); } catch { }
+                try { if (f.Software) f.Port.SetDefault(); } catch { }
                 f.Software = false;
                 f.LastPct = -1;
             }
@@ -727,6 +778,8 @@ public sealed class FanService : IDisposable
         {
             try { computer?.Close(); } catch { }   // LHM also restores the saved BIOS registers here
             computer = null;
+            foreach (var hub in hubs) try { hub.Dispose(); } catch { }
+            hubs.Clear();
         }
     }
 }

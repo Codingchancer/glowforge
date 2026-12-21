@@ -18,9 +18,16 @@
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.9.0" />
+    <!-- device plugins (plugins\*.js); only loaded when a plugin file exists -->
+    <PackageReference Include="Jint" Version="4.18.2" />
   </ItemGroup>
 
   <!-- The fan guard is the same program under another name, so killing GlowForge.exe by name leaves it running. -->
+  <!-- how to write a device plugin, next to the exe (docs\Plugins.md, docs\example-plugin.js) -->
+  <ItemGroup>
+    <None Include="docs\Plugins.md;docs\example-plugin.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- the test project lives in tests\ and builds on its own -->
   <ItemGroup>
     <Compile Remove="tests\**" />

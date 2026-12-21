@@ -9,6 +9,7 @@ public interface IRgbDriver
     List<RgbDevice> Detect(AppConfig cfg);
     // Returns true if anything was written (or queued for Flush), false if the driver skipped this frame.
     // Throws IOException when the device didn't accept the data, so the engine can notice a dead device.
+    // `colors` is reused for the next frame after Send returns: copy what must be kept.
     bool Send(RgbDevice d, uint[] colors);
     // true = Send is called every frame (the driver throttles and tracks changes itself)
     bool AlwaysSend => false;
