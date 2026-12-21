@@ -510,11 +510,15 @@ sealed class MainForm : Form, IApiHost
         var chroma = new ToolStripMenuItem("Razer Chroma devices");
         foreach (var k in Drivers.ChromaDriver.Kinds)
         {
-            var item = new ToolStripMenuItem(k.Name) { CheckOnClick = true, Checked = cfg.Chroma.Contains(k.Kind) };
+            var item = new ToolStripMenuItem(k.Kind == "chromalink" ? k.Name + " (cases, e.g. Lian Li O11 Razer Edition)" : k.Name)
+                { CheckOnClick = true, Checked = cfg.Chroma.Contains(k.Kind) || Drivers.ChromaDriver.AutoKinds.Contains(k.Kind) };
             item.Click += (_, _) =>
             {
+                // the user has chosen: what was on by itself stays on as their own choice, then this kind changes
+                foreach (var a in Drivers.ChromaDriver.AutoKinds) if (!cfg.Chroma.Contains(a)) cfg.Chroma.Add(a);
                 cfg.Chroma.Remove(k.Kind);
                 if (item.Checked) cfg.Chroma.Add(k.Kind);
+                cfg.ChromaAuto = false;   // no more switching on by itself
                 MarkDirty();
                 eng.Reconnect();
             };

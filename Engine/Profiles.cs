@@ -139,6 +139,7 @@ public sealed class AppConfig
     public bool Ram = true;                               // Kingston FURY RGB RAM over SMBus (only written once its SPD says it is one)
     public bool SteelSeriesAuto = true;                   // ... also on by itself while a SteelSeries keyboard is plugged in, until the user sets it
     public List<string> Chroma = new();                   // Razer Chroma device kinds the user owns (keyboard, mouse…)
+    public bool ChromaAuto = true;                        // ... also Chroma Link by itself while a Razer-made case (O11 Dynamic Razer Edition) is plugged in, until the user sets it
     public bool OrgbServer;                               // share devices with OpenRGB-protocol apps (Settings)
     public int OrgbServerPort = Engine.OrgbServer.DefaultPort;
     public bool ApiEnabled;                               // local HTTP API (Settings), off by default
