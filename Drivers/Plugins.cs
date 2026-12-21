@@ -120,7 +120,13 @@ public sealed class PluginDevice
     public static PluginInfo ReadInfo(string file)
     {
         var e = NewEngine();
-        e.SetValue("device", new JsObject(e));   // module-level code must not call the device yet
+        // module-level code may call the device, but reading the info must not touch any hardware:
+        // a stand-in with the same functions, all doing nothing
+        var stub = new JsObject(e);
+        foreach (var f in new[] { "write", "send_report", "get_report", "read", "pause", "log" })
+            stub.Set(f, new ClrFunction(e, f, (_, _) => JsValue.Undefined));
+        stub.Set("vendorId", 0); stub.Set("productId", 0);
+        e.SetValue("device", stub);
         e.Modules.Add("p", File.ReadAllText(file));
         var ns = e.Modules.Import("p");
         var info = new PluginInfo

@@ -216,7 +216,8 @@ public class RegressionTests
         var cfg = Cfg();
         cfg.Fans["fan"] = new FanSetting { Mode = "Fixed", Fixed = 50 };
         var header = new FanHeader { Id = "fan", Name = "Fan" };
-        Set(header, "Control", sensor);
+        var port = typeof(FanService).Assembly.GetType("GlowForge.Engine.LhmFanPort")!.GetConstructors()[0].Invoke(new object?[] { sensor, null });
+        Set(header, "Port", port);
         var fans = new FanService(cfg) { Headers = new[] { header } };
         if (FanService.ConflictingFanApp() != null) return;   // FanControl & co. running on this PC: nothing would be taken
         void Tick() { Set(fans, "nextApply", 0L); try { Call(fans, "Tick"); } catch (Exception ex) { Call(fans, "Failed", ex); } }
