@@ -864,10 +864,16 @@ sealed class MainForm : Form, IApiHost
             m.Items.Add("Turn 90\u00B0", null, (_, _) => view.EditSelected(l => l.Rotation = (l.Rotation + 90) % 360));
             m.Items.Add(d.Layout.Enabled ? "Turn off" : "Turn on", null, (_, _) => { lock (eng.Sync) d.Layout.Enabled = !d.Layout.Enabled; MarkDirty(); RefreshDevices(); });
         }
-        if (view.CanUndo)
+        if (view.CanUndo || view.CanRedo)
         {
             if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(new ToolStripMenuItem("Undo move", null, (_, _) => view.Undo()) { ShortcutKeyDisplayString = "Ctrl+Z" });
+            if (view.CanUndo) m.Items.Add(new ToolStripMenuItem("Undo move", null, (_, _) => view.Undo()) { ShortcutKeyDisplayString = "Ctrl+Z" });
+            if (view.CanRedo) m.Items.Add(new ToolStripMenuItem("Redo move", null, (_, _) => view.Redo()) { ShortcutKeyDisplayString = "Ctrl+Y" });
+        }
+        if (view.Zoom > 1)
+        {
+            if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(new ToolStripMenuItem("Reset zoom", null, (_, _) => view.SetZoom(1)) { ShortcutKeyDisplayString = "Ctrl+0" });
         }
         if (m.Items.Count == 0) m.Items.Add(new ToolStripMenuItem("Drag across LEDs to pick them") { Enabled = false });
         m.Show(view, p);

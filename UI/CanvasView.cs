@@ -21,14 +21,27 @@ sealed class CanvasView : Control
 
     RectangleF area;
     float scale = 1;
-    enum DragMode { None, Move, Resize, Box }
+    enum DragMode { None, Move, Resize, Box, Pan }
     DragMode drag;
+
+    // zoom: Ctrl+wheel around the pointer, Ctrl+plus/minus, Ctrl+0 resets; the middle button drags the view
+    float zoom = 1;
+    PointF pan;
+    Point panFrom;
+    PointF panStart;
+    const float MaxZoom = 4;
+    RectangleF zoomBadge;   // clicking it resets the zoom
+    public float Zoom => zoom;
+
+    // snapping: while a device is dragged its edges and centre snap to other devices and the canvas (Alt = off)
+    readonly List<float> guideX = new(), guideY = new();
     PointF grab;
     Point boxFrom, boxTo;
     bool boxAdd;
 
     // layout undo: the device's layout before each move, resize, nudge or turn
     readonly Stack<(RgbDevice Dev, DeviceLayout Was)> undo = new();
+    readonly Stack<(RgbDevice Dev, DeviceLayout Was)> redo = new();
     static DeviceLayout Copy(DeviceLayout l) => new() { X = l.X, Y = l.Y, W = l.W, H = l.H, Rotation = l.Rotation, Enabled = l.Enabled, Brightness = l.Brightness, Shape = l.Shape, Label = l.Label, Color = l.Color };
 
     public CanvasView(LightEngine engine)
@@ -38,7 +51,7 @@ sealed class CanvasView : Control
         BackColor = Theme.Bg;
         TabStop = true;
         AccessibleName = "Layout canvas";
-        AccessibleDescription = "Arrow keys or WASD move the selected device, Q and E turn it, I identifies, Esc clears, Ctrl+Z undoes.";
+        AccessibleDescription = "Arrow keys or WASD move the selected device, Q and E turn it, I identifies, Esc clears, Ctrl+Z undoes, Ctrl+Y redoes. Ctrl+wheel or Ctrl+plus/minus zooms, Ctrl+0 resets, the middle button pans. Hold Alt while dragging to turn snapping off.";
     }
 
     public void SetPicked(Dictionary<RgbDevice, HashSet<int>> leds)
@@ -113,9 +126,7 @@ sealed class CanvasView : Control
         {
             var g = e.Graphics;
             g.Clear(Theme.Bg);
-            scale = Math.Min((Width - 24f) / LightEngine.CW, (Height - 24f) / LightEngine.CH);
-            if (scale <= 0) return;
-            area = new RectangleF((Width - LightEngine.CW * scale) / 2, (Height - LightEngine.CH * scale) / 2, LightEngine.CW * scale, LightEngine.CH * scale);
+            if (!Place()) return;
             float k = area.Width / snapArea.Width;
             // smooth scaling of a whole-canvas image is itself ~4 ms in GDI+; the plain kind is fast and only shows mid-drag
             g.InterpolationMode = InterpolationMode.NearestNeighbor;
@@ -127,12 +138,62 @@ sealed class CanvasView : Control
         PaintScene(e.Graphics);
     }
 
+    float FitScale => Math.Min((Width - 24f) / LightEngine.CW, (Height - 24f) / LightEngine.CH);
+
+    // works out where the canvas sits on screen at the current zoom and pan; false when there's no room
+    bool Place()
+    {
+        scale = FitScale * zoom;
+        if (scale <= 0) return false;
+        ClampPan();
+        area = new RectangleF((Width - LightEngine.CW * scale) / 2 + pan.X, (Height - LightEngine.CH * scale) / 2 + pan.Y, LightEngine.CW * scale, LightEngine.CH * scale);
+        return true;
+    }
+
+    // the canvas may move off screen only so far that a quarter of the view still shows it
+    void ClampPan()
+    {
+        float w = LightEngine.CW * FitScale * zoom, h = LightEngine.CH * FitScale * zoom;
+        // zoomed in, the canvas always covers the whole view (no panning into empty space); at fit it stays centred
+        float mx = Math.Max(0, (w - Width) / 2 + 12), my = Math.Max(0, (h - Height) / 2 + 12);
+        pan = new PointF(Math.Clamp(pan.X, -mx, mx), Math.Clamp(pan.Y, -my, my));
+    }
+
+    public void SetZoom(float z, Point? around = null)
+    {
+        z = Math.Clamp(z, 1, MaxZoom);
+        if (Math.Abs(z - 1) < 0.01f) { zoom = 1; pan = PointF.Empty; Invalidate(); return; }
+        var at = around ?? new Point(Width / 2, Height / 2);
+        Place();                 // wheel steps can come faster than paints: work from where the canvas is now
+        var cp = ToCanvas(at);   // keep the canvas point under the pointer where it is
+        zoom = z;
+        float s = FitScale * zoom;
+        pan = new PointF(at.X - cp.X * s - (Width - LightEngine.CW * s) / 2, at.Y - cp.Y * s - (Height - LightEngine.CH * s) / 2);
+        Invalidate();
+    }
+
+    // the keys held when the wheel turned, from the message itself (MK_CONTROL 0x08, MK_SHIFT 0x04)
+    int wheelKeys;
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x020A) wheelKeys = (int)((long)m.WParam & 0xFFFF);
+        base.WndProc(ref m);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if ((wheelKeys & 0x08) != 0) { SetZoom(zoom * (e.Delta > 0 ? 1.25f : 0.8f), e.Location); return; }
+        if (zoom <= 1) return;
+        // zoomed in: the wheel scrolls, Shift+wheel sideways
+        if ((wheelKeys & 0x04) != 0) pan.X += e.Delta / 2f; else pan.Y += e.Delta / 2f;
+        Invalidate();
+    }
+
     void PaintScene(Graphics g)
     {
         g.Clear(Theme.Bg);
-        scale = Math.Min((Width - 24f) / LightEngine.CW, (Height - 24f) / LightEngine.CH);
-        if (scale <= 0) return;
-        area = new RectangleF((Width - LightEngine.CW * scale) / 2, (Height - LightEngine.CH * scale) / 2, LightEngine.CW * scale, LightEngine.CH * scale);
+        if (!Place()) return;
 
         g.InterpolationMode = InterpolationMode.HighQualityBilinear;
         g.PixelOffsetMode = PixelOffsetMode.Half;
@@ -192,6 +253,24 @@ sealed class CanvasView : Control
             using var edge = new Pen(Theme.AccentHi, 1f) { DashStyle = DashStyle.Dash };
             g.FillRectangle(fill, r);
             g.DrawRectangle(edge, r);
+        }
+        if (drag is DragMode.Move or DragMode.Resize && (guideX.Count > 0 || guideY.Count > 0))
+        {
+            using var gp = new Pen(Color.FromArgb(200, Theme.AccentHi), 1f) { DashStyle = DashStyle.Dash };
+            // past the canvas border by 10 px, so a guide on the edge itself still shows
+            foreach (var x in guideX) g.DrawLine(gp, area.X + x * scale, area.Y - 10, area.X + x * scale, area.Bottom + 10);
+            foreach (var y in guideY) g.DrawLine(gp, area.X - 10, area.Y + y * scale, area.Right + 10, area.Y + y * scale);
+        }
+        if (zoom > 1)
+        {
+            string z = $"{zoom * 100:0}%  ·  Click or Ctrl+0 to reset";
+            var sz = TextRenderer.MeasureText(z, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
+            var r = new RectangleF(10, Height - sz.Height - 16, sz.Width + 16, sz.Height + 8);
+            zoomBadge = r;
+            using var path = Theme.Round(r, 5);
+            using var bg = new SolidBrush(Color.FromArgb(225, Theme.Side));
+            g.FillPath(bg, path);
+            TextRenderer.DrawText(g, z, Theme.Small, Rectangle.Round(r), Theme.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
         if (Focused && ShowFocusCues)
         {
@@ -258,6 +337,15 @@ sealed class CanvasView : Control
             if (hitR != null && hitR != Selected) { Selected = hitR; SelectionChanged?.Invoke(); Invalidate(); }
             return;
         }
+        if (e.Button == MouseButtons.Left && zoom > 1 && zoomBadge.Contains(e.Location)) { SetZoom(1); return; }
+        if (e.Button == MouseButtons.Middle)
+        {
+            drag = DragMode.Pan;
+            panFrom = e.Location;
+            panStart = pan;
+            Cursor = Cursors.SizeAll;
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         bool boxKey = (ModifierKeys & (Keys.Shift | Keys.Alt | Keys.Control)) != 0;
         lock (eng.Sync)
@@ -281,7 +369,7 @@ sealed class CanvasView : Control
             drag = DragMode.Move;
             grab = new PointF(p.X - hit.Layout.X, p.Y - hit.Layout.Y);
         }
-        if (Selected != null) undo.Push((Selected, Copy(Selected.Layout)));
+        if (Selected != null) { undo.Push((Selected, Copy(Selected.Layout))); redo.Clear(); }
         Invalidate();
     }
 
@@ -310,7 +398,7 @@ sealed class CanvasView : Control
                     if (p.X >= l.X && p.X <= l.X + l.W && p.Y >= l.Y && p.Y <= l.Y + l.H) over = eng.Devices[i];
                 }
             if (over != hovered) { hovered = over; Invalidate(); }
-            Cursor = over != null ? Cursors.SizeAll : Cursors.Default;
+            Cursor = zoom > 1 && zoomBadge.Contains(e.Location) ? Cursors.Hand : over != null ? Cursors.SizeAll : Cursors.Default;
             if (Selected != null)
             {
                 var r = ToScreen(Selected.Layout);
@@ -319,23 +407,71 @@ sealed class CanvasView : Control
             return;
         }
         if (drag == DragMode.Box) { boxTo = e.Location; Invalidate(); return; }
+        if (drag == DragMode.Pan)
+        {
+            pan = new PointF(panStart.X + e.X - panFrom.X, panStart.Y + e.Y - panFrom.Y);
+            Invalidate();
+            return;
+        }
+        bool snap = (ModifierKeys & Keys.Alt) == 0;
+        guideX.Clear(); guideY.Clear();
         lock (eng.Sync)
         {
             if (Selected == null) { drag = DragMode.None; return; }
             var l = Selected.Layout;
+            var (tx, ty) = snap ? Targets(Selected) : (null, null);
+            float t = 7 / scale;   // snap distance: 7 screen pixels at any zoom
             if (drag == DragMode.Move)
             {
-                l.X = Math.Clamp(p.X - grab.X, -l.W / 2, LightEngine.CW - l.W / 2);
-                l.Y = Math.Clamp(p.Y - grab.Y, -l.H / 2, LightEngine.CH - l.H / 2);
+                float x = Math.Clamp(p.X - grab.X, -l.W / 2, LightEngine.CW - l.W / 2);
+                float y = Math.Clamp(p.Y - grab.Y, -l.H / 2, LightEngine.CH - l.H / 2);
+                if (snap)
+                {
+                    x += Snap(new[] { x, x + l.W / 2, x + l.W }, tx, t, guideX);
+                    y += Snap(new[] { y, y + l.H / 2, y + l.H }, ty, t, guideY);
+                }
+                l.X = x; l.Y = y;
             }
             else
             {
-                l.W = Math.Clamp(p.X - l.X, 2, LightEngine.CW);
-                l.H = Math.Clamp(p.Y - l.Y, 2, LightEngine.CH);
+                float w = Math.Clamp(p.X - l.X, 2, LightEngine.CW), h = Math.Clamp(p.Y - l.Y, 2, LightEngine.CH);
+                if (snap)
+                {
+                    w += Snap(new[] { l.X + w }, tx, t, guideX);
+                    h += Snap(new[] { l.Y + h }, ty, t, guideY);
+                }
+                l.W = Math.Max(2, w); l.H = Math.Max(2, h);
             }
         }
         eng.Touch();
         Invalidate();
+    }
+
+    // edges and centres of every other device and of the canvas (call under eng.Sync)
+    (List<float> xs, List<float> ys) Targets(RgbDevice moving)
+    {
+        var xs = new List<float> { 0, LightEngine.CW / 2f, LightEngine.CW };
+        var ys = new List<float> { 0, LightEngine.CH / 2f, LightEngine.CH };
+        foreach (var d in eng.Devices)
+        {
+            if (d == moving) continue;
+            var o = d.Layout;
+            xs.Add(o.X); xs.Add(o.X + o.W / 2); xs.Add(o.X + o.W);
+            ys.Add(o.Y); ys.Add(o.Y + o.H / 2); ys.Add(o.Y + o.H);
+        }
+        return (xs, ys);
+    }
+
+    // the smallest shift (within t) that puts one of the edges on a target; the target is kept as a guide line
+    static float Snap(float[] edges, List<float> targets, float t, List<float> guides)
+    {
+        float best = float.MaxValue, line = 0;
+        foreach (var e in edges)
+            foreach (var g in targets)
+                if (Math.Abs(g - e) < Math.Abs(best) && Math.Abs(g - e) <= t) { best = g - e; line = g; }
+        if (best == float.MaxValue) return 0;
+        guides.Add(line);
+        return best;
     }
 
     protected override void OnMouseLeave(EventArgs e) { if (hovered != null) { hovered = null; Invalidate(); } base.OnMouseLeave(e); }
@@ -343,6 +479,8 @@ sealed class CanvasView : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (e.Button == MouseButtons.Right) { MenuRequested?.Invoke(e.Location); return; }
+        if (drag == DragMode.Pan) { drag = DragMode.None; Cursor = Cursors.Default; return; }
+        if (guideX.Count > 0 || guideY.Count > 0) { guideX.Clear(); guideY.Clear(); Invalidate(); }
         if (drag == DragMode.Box)
         {
             drag = DragMode.None;
@@ -389,7 +527,11 @@ sealed class CanvasView : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Control && e.KeyCode == Keys.Z) { Undo(); e.Handled = true; return; }
+        if (e.Control && e.KeyCode == Keys.Z && !e.Shift) { Undo(); e.Handled = true; return; }
+        if (e.Control && (e.KeyCode == Keys.Y || e.KeyCode == Keys.Z && e.Shift)) { Redo(); e.Handled = true; return; }
+        if (e.Control && e.KeyCode is Keys.Oemplus or Keys.Add) { SetZoom(zoom * 1.25f); e.Handled = true; return; }
+        if (e.Control && e.KeyCode is Keys.OemMinus or Keys.Subtract) { SetZoom(zoom * 0.8f); e.Handled = true; return; }
+        if (e.Control && e.KeyCode is Keys.D0 or Keys.NumPad0) { SetZoom(1); e.Handled = true; return; }
         if (e.Control || e.Alt) return;
         float step = e.Shift ? 5 : 1;
         (float dx, float dy) = e.KeyCode switch
@@ -428,6 +570,7 @@ sealed class CanvasView : Control
         lock (eng.Sync)
         {
             undo.Push((Selected, Copy(Selected.Layout)));
+            redo.Clear();
             change(Selected.Layout);
         }
         eng.Touch();
@@ -447,7 +590,29 @@ sealed class CanvasView : Control
                 if (!eng.Devices.Contains(d)) continue;
                 var l = d.Layout;
                 if (l.X == was.X && l.Y == was.Y && l.W == was.W && l.H == was.H && l.Rotation == was.Rotation) continue;   // a click that moved nothing
+                redo.Push((d, Copy(l)));
                 l.X = was.X; l.Y = was.Y; l.W = was.W; l.H = was.H; l.Rotation = was.Rotation;
+            }
+            eng.Touch();
+            Invalidate();
+            LayoutChanged?.Invoke();
+            return;
+        }
+    }
+
+    public bool CanRedo => redo.Count > 0;
+
+    public void Redo()
+    {
+        while (redo.Count > 0)
+        {
+            var (d, to) = redo.Pop();
+            lock (eng.Sync)
+            {
+                if (!eng.Devices.Contains(d)) continue;
+                var l = d.Layout;
+                undo.Push((d, Copy(l)));
+                l.X = to.X; l.Y = to.Y; l.W = to.W; l.H = to.H; l.Rotation = to.Rotation;
             }
             eng.Touch();
             Invalidate();

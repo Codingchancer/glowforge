@@ -70,7 +70,7 @@ sealed class SelectionBar : Panel
         effect.Visible = z != null;   // "follow the effect" only means something for a zone
         picking = any;
         AccessibleName = text = !any
-            ? "Drag a device to move it. Drag across empty space to pick LEDs, then color them or save them as a zone. Right-click for more."
+            ? "Drag a device to move it (hold Alt to stop snapping). Drag across empty space to pick LEDs. Ctrl+wheel zooms. Right-click for more."
             : z != null ? $"{z.Name} \u00B7 {count} LED{(count == 1 ? "" : "s")}" : $"{count} LED{(count == 1 ? "" : "s")}";
         Invalidate();
         PerformLayout();
