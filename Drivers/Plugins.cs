@@ -110,7 +110,7 @@ public sealed class PluginDevice
     JsValue render, shutdown;
     JsArray colorArray;
     int gapMs = 33, errors;
-    long nextAt;
+    double nextAt;
     uint[] last;
     bool dead;
 
@@ -234,9 +234,11 @@ public sealed class PluginDevice
     public bool Render(uint[] colors)
     {
         if (dead) return false;
-        long now = Environment.TickCount64;
+        // a high-resolution clock: TickCount64 moves in ~15.6 ms steps on Windows, which held a 60 FPS plugin to ~30.
+        // The gate is a little shorter than the gap, so a frame that wakes a moment early isn't dropped.
+        double now = DriverHelp.NowMs();
         if (now < nextAt || (last != null && colors.AsSpan().SequenceEqual(last))) return false;
-        nextAt = now + gapMs;
+        nextAt = now + gapMs * 0.8;
         for (int i = 0; i < colors.Length && i * 3 + 2 < colorArray.Length; i++)
         {
             uint c = colors[i];
