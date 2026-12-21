@@ -137,7 +137,7 @@ sealed class MainForm : Form, IApiHost
         // one full repaint at the end: what was drawn the quick way mid-drag (graphs, LED glow) is drawn properly again
         ResizeEnd += (_, _) => { LiveResize.End(); Invalidate(true); };
 
-        tray = new NotifyIcon { Icon = Icon, Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
+        tray = new NotifyIcon { Icon = new Icon(Icon, SystemInformation.SmallIconSize), Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
         tray.DoubleClick += (_, _) => ShowWindow();
         tray.BalloonTipClicked += (_, _) => { if (pendingUpdate != null && !updating && cfg.Updates == "Ask") InstallUpdate(pendingUpdate, true); };
         Updater.Clean();

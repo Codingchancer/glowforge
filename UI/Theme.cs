@@ -138,8 +138,15 @@ static class Theme
 
     static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
 
+    // GlowForge.ico (embedded, also the exe's icon), with all its sizes; the drawn one only if it's missing
     public static Icon MakeIcon()
     {
+        try
+        {
+            using var s = typeof(Theme).Assembly.GetManifestResourceStream("GlowForge.ico");
+            if (s != null) return new Icon(s);
+        }
+        catch { }
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {

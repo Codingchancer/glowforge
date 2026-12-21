@@ -12,6 +12,8 @@
     <AssemblyName>GlowForge</AssemblyName>
     <RootNamespace>GlowForge</RootNamespace>
     <Version>1.0.0</Version>
+    <!-- the exe's own icon: Explorer, the taskbar (pinned, grouped), Start and the installed-apps list use it -->
+    <ApplicationIcon>GlowForge.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,6 +28,11 @@
   <!-- how to write a device plugin, next to the exe (docs\Plugins.md, docs\example-plugin.js) -->
   <ItemGroup>
     <None Include="docs\Plugins.md;docs\example-plugin.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- the same icon for the window and the tray, every size in one file (the taskbar wants 24-48 px, not a scaled 32) -->
+  <ItemGroup>
+    <EmbeddedResource Include="GlowForge.ico" LogicalName="GlowForge.ico" />
   </ItemGroup>
 
   <!-- the test project lives in tests\ and builds on its own -->
