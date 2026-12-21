@@ -2,15 +2,15 @@
 
 GlowForge is a free, native replacement for SignalRGB: RGB lighting **and** fan control in one small .NET 10 WinForms app. It has its own USB, HID and I2C drivers, no OpenRGB, no account and no ads. The goal is to match every SignalRGB feature while being much lighter and faster; see `reports/SignalRGB deep dive for GlowForge.md`.
 
-This file is the complete state as of **20 Dec 2026, late evening** (last commit before the account change: see `git log -1`). Read all of it before you change anything.
+This file was last brought up to date on **21 Dec 2026, evening** (after PR #2). Read all of it before you change anything, and start with section 0, which lists what changed since the older sections were written. Where an older line disagrees with section 0, section 0 is right.
 
 **Where things stand right now:**
-- Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED, E1.31 and the OpenRGB SDK server are done. Phase 6 (ship): settings safety, profile files and a portable release zip are done (section 8). Tests: `cd tests; dotnet test` (24 pass).
+- Phase 0–4 are done. Phase 5 (connect): API, MCP, WLED, E1.31 and the OpenRGB SDK server are done. Phase 6 (ship): settings safety, profile files, a portable release zip and the setup exe are done (section 8). Tests: `cd tests; dotnet test` (21 tests, Windows only).
 - **Waiting for the user** (each needs a UAC prompt, a download, hardware or a button press):
   1. ~~fantest + calibration~~ done 2026-12-20: fantest PASS on all 4 kill paths. Calibrated: CPU Fan never stops (292 RPM at 0%, 1487 max), System Fan #1 stops below 5% (1461 max), System Fan #3 stops below 5% (1471 max). Fan #2 has no fan; CPU Optional skipped (may be a pump).
   2. GPU RGB scan after a full power-off (unchanged from before).
   3. Try the Game Events effect in a real CS2/Dota 2/League match (Settings › Set up CS2 and Dota 2 first).
-  4. An installer: Inno Setup or WiX is a download; MSIX needs a signing certificate.
+  4. ~~An installer~~ built 21 Dec (see section 0); the elevated install into Program Files is still untried.
   5. Hue: pairing needs the bridge's link button; the Entertainment API needs DTLS.
   6. Chroma: install Razer's Chroma SDK Core to test RazerSdkReader (see the report) before building UI for it.
   7. Artemis or another OpenRGB-protocol app against Settings › Share devices.
@@ -26,6 +26,26 @@ This file is the complete state as of **20 Dec 2026, late evening** (last commit
 - **Idea kept for later (user, 21 Dec 2026), not started:** make GlowForge work for anyone who downloads it. (1) Publish a self-contained single-file exe (no .NET install). (2) A first-run setup that detects the PC's hardware and offers, each with a button: the PawnIO driver (fan control; official signed installer, one admin prompt), OpenRGB as a separate download for RGB hardware without a built-in driver (keeps GPL out of GlowForge; we already talk to its SDK server), and vendor SDK bridges when iCUE / G HUB / Razer Synapse are installed; show which devices it found and which it can't drive. Limits to tell users: some devices have no public protocol, vendor SDKs need the vendor app running, fans need admin. Wait for the user to say go.
 - **Automating the admin window:** pressing buttons in the elevated GlowForge via UIA/MSAA from an elevated script did not work (the Calibrate dialogs never opened). Calibration was done by the user clicking. `tools/fantest.ps1` itself works fine through `Start-Process powershell -Verb RunAs` (one UAC prompt); give it a copy of the bin folder as `-Dir`.
 - The GPU RGB chip still doesn't answer. **Next step:** the user shuts the PC down with the power off for ~10 s, then run `--probe --gpu-scan` (section 7, item 1).
+
+---
+
+## 0. Changes since the sections below were written (21 Dec 2026)
+
+**Merged in PR #1 and PR #2 (21 Dec 2026), mostly not tried on real hardware:**
+- **Game-safe engine** (`Engine/GameMode.cs`, `d2e9e4b`): per-thread QoS (High while colours change, Eco when still). Game mode, on by default: with a full-screen app in front, the GPU RGB chip and the FURY RAM keep their colour (no I2C/SMBus traffic) and sensors are read every 2 s. NVIDIA sensor reads share the NVAPI I2C lock. Key effects use Raw Input.
+- **Network lights** (`Drivers/Govee.cs`, `Lifx.cs`, `Nanoleaf.cs`): official LAN APIs, change-only, rate-limited; only scanned when turned on (Settings › Add devices).
+- **Makers' SDK bridges** (`Drivers/VendorSdk.cs`): Corsair iCUE v4, MSI Mystic Light, ASUS Aura (COM), Logitech LED SDK via G HUB. Each off until turned on; they load the maker's installed library (none shipped). With the iCUE bridge on, iCUE isn't closed as a conflict and the native K70 driver steps aside.
+- **SteelSeries** (`Drivers/SteelSeries.cs`): GameSense API; on by itself while a SteelSeries keyboard is plugged in (`AppConfig.SteelSeriesAuto`), until the Settings switch is used.
+- **Device plugins** (`Drivers/Plugins.cs`, `docs/Plugins.md`): `plugins\*.js`, each in its own capped Jint engine, HID only.
+- **Fan hubs and AIO coolers** (`Engine/FanHubs.cs`): Lian Li UNI SL/AL/SL-Infinity/SL V2/AL V2 (fan speeds only, **no lighting**) and NZXT Kraken X/Z/2023/2024. Off until Settings › Add devices › Fan hubs and AIO coolers. Every fan output is now an `IFanPort`.
+- **LED counter** (`UI/DevicesPage.cs`, `LightEngine.RenderCount`, `89cc840`): Devices › an ARGB header › Count drives the header with room for `AppConfig.CountMax` (300) LEDs and lights it green up to the number in the box (arrow keys change it), then saves it to `ArgbLeds`.
+- **Kingston FURY RGB DDR5** (`Drivers/FuryRam.cs`, `f4ae185`): SMBus through LHM's PawnIO module (admin). On by default (`AppConfig.Ram`), but nothing is written unless a stick's SPD says FURY RGB.
+
+**Fixed 21 Dec 2026, evening (user reports; compiled, not yet tried on the PC):**
+- **LED counter lagged everything:** the IT5702 driver resent every 19-LED packet of a changed device, so each step of the counter sent 16 packets (~64 ms) and the board and the other header waited behind it. `GigabyteFusion2Driver.Send` now sends only the packets whose LEDs changed (each packet carries its own offset). This also cuts USB traffic for effects that change part of a strip.
+- **RAM didn't update at 60 FPS:** `FuryRamDriver` was capped at 10 frames/s and slept 10 ms after every register (36 colour registers per stick, so 0.4 s for a full change). Now: up to 60 frames/s, no frame at all when nothing changed, register writes back to back inside the transaction, ~10 ms kept only after the closing write (without blocking), and a pace that grows 1 ms whenever the controller misses a write and shrinks after 300 clean frames. A rainbow changes all 36 registers per stick on every frame, so the real rate is set by the SMBus (OpenRGB users report the same slowness). Check `devices.log` and the status tooltip's per-device rate.
+- **Lian Li device not found:** GlowForge has no Lian Li lighting driver; the UNI hub driver only does fan speeds and is off by default. Each scan now writes every Lian Li USB device (VID `0CF2`) to `devices.log`, and `--probe` lists HID devices from Lian Li (`0CF2`), Nuvoton (`0416`) and NZXT (`1E71`) too. **Next:** get the model and the probe line from the user, then write a driver for it.
+
 
 ---
 
@@ -50,7 +70,7 @@ This file is the complete state as of **20 Dec 2026, late evening** (last commit
 
 **Requirements:**
 - Windows 11, the .NET 10 SDK, and Claude Code (CLI or desktop app).
-- The project is at `C:\Games\Claude code\glowforge`. It is a local git repo on branch `main`, with no remote.
+- The project is at `C:\Games\Claude code\glowforge` on the user's PC. It is on GitHub at `Codingchancer/glowforge` (branch `main`); cloud sessions work on a `claude/...` branch and merge through pull requests. A cloud session can compile with `dotnet build -p:EnableWindowsTargeting=true` on Linux (only the last step, copying the fan guard exe, fails there), but can't run the app or the tests.
 
 **Plugins to install first** (desktop app: Settings → Plugins; CLI: `/plugin`). Then start a **new** session so they load.
 
@@ -236,7 +256,7 @@ Redesigned and reviewed.
 
 ---
 
-## 6. Code map (~7,400 lines)
+## 6. Code map (~19,000 lines; files added after 20 Dec are listed in section 0)
 
 ```
 Program.cs              flags (--probe, --exit, --elevated-restart, --minimized), single-instance mutex, crash hooks -> FanService.EmergencyStop + crash.log
@@ -302,12 +322,12 @@ GPU. GlowForge used to send 8-byte multi-zone packets, which matches "found at b
 3. **Still to do from Phase 0:** the A/B benchmark against SignalRGB, the 24–72 h memory run and in-game 1% lows.
 4. ~~There is no fan calibration~~ Done in Phase 2 and run on the real fans (see the top of this file).
 5. **UI review leftovers: fixed in Phase 1 (20 Dec 2026).** Themed scroller (`ScrollPanel`) in Effect settings, short device names (`RgbDevice.DisplayName`) with the full name in a tooltip, themed `Picker`/`FlatBtn`/`Field`/`Check`/`RowList` instead of native controls, Delete in rose and set apart, a composited page switch (no flash), canvas labels that never overlap. Checked by hand: Tab order (sidebar, profile bar, devices, canvas, layers, player bar), the Settings and tray menus, and all four hotkeys.
-6. **Not built yet:** an installer. (Monitoring, automation, game integrations and the REST API were built in Phases 2–5.)
+6. ~~Not built yet: an installer~~ Done 21 Dec 2026: `tools\publish.ps1 -Setup` (see section 0).
 7. **Phase 1 follow-ups:** snapping and Ctrl+Y redo on the canvas; zones are global (not per profile); a box pick can't remove single LEDs (Ctrl-drag only adds); Identify while lighting is paused only shows a status note; the canvas has no zoom for very dense keyboards.
 8. **Testing tip:** a click sent through accessibility (computer-use `app_click`) that throws never reaches `Application.ThreadException`, so it shows no crash dialog. If a page looks half-drawn after such a click, look for an exception in that page's `VisibleChanged`/`OnLayout`.
 9. **Engine upgrades from the research:**
    - Screen capture uses GDI `StretchBlt`. Move it to Windows.Graphics.Capture with GPU downscaling.
-   - Key effects use `WH_KEYBOARD_LL`. Consider Raw Input.
+   - ~~Key effects use `WH_KEYBOARD_LL`~~ Done 21 Dec 2026: Raw Input on its own thread, the hook is the fallback.
 
 ---
 
@@ -340,7 +360,7 @@ GPU. GlowForge used to send 8-byte multi-zone packets, which matches "found at b
   - Optional HTML effects (WebView2, opt-in, loaded only when used).
   - **Settings migration and rollback: done** (`9aab3bb`): `AppConfig.CurrentVersion` 2; an unreadable glowforge.json is kept as `glowforge.broken-*.json` and the newest good backup is used (tray balloon); `backups\` daily + before each migration, 14 kept; Settings › Restore settings from a backup (via `glowforge.restore.json` + restart).
   - **Release zip: done** (`abe5376`): `tools\publish.ps1` → `dist\GlowForge-<date>.zip` (framework-dependent ~9 MB, `-SelfContained` option), includes GlowForgeFanGuard.exe (the csproj copied it on build only before).
-  - An installer: not done. Needs Inno Setup/WiX (a download, ask the user) or MSIX (needs a signing certificate; would also give package identity for the LampArray ambient role).
+  - An installer: **done** 21 Dec 2026 (`UI/Installer.cs`, `tools\publish.ps1 -Setup`, its own single-file setup, no Inno/WiX). MSIX would still be needed for package identity (LampArray ambient role).
 
 **Why users would switch:**
 - Fan control and monitoring are free.
