@@ -1,4 +1,4 @@
-# GlowForge
+﻿# GlowForge
 
 A free, lightweight Windows app for RGB lighting **and** fan control, built as a replacement for SignalRGB. No account, no ads, no paywall.
 
@@ -36,6 +36,7 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 | WLED / E1.31 controllers | Network |
 | Philips Hue colour lights | Bridge's local API (Settings › Philips Hue, press the link button once) |
 | Razer devices | Razer Chroma SDK (needs Razer Synapse; Settings › Razer Chroma devices) |
+| SteelSeries per-key keyboards | SteelSeries GG's GameSense API (needs GG; Settings › SteelSeries keyboard) |
 | Anything OpenRGB supports | Optional, through OpenRGB's SDK server |
 | Fan headers on most boards | LibreHardwareMonitor + PawnIO |
 
