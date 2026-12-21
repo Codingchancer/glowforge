@@ -25,7 +25,8 @@ sealed class EffectsPage : DockPanel
     public event Action<string> Use, AddLayer;
     public event Action Undo, FavouritesChanged;
 
-    static readonly string[] Categories = { "All", "Favourites", "Ambient", "Audio", "Screen", "Reactive", "System", "Game" };
+    // two kinds of filter, kept apart by a wider gap: how an effect plays (on its own or on top of another), then what drives it
+    static readonly string[] Categories = { "All", "Favourites", "Play", "On top", "Ambient", "Audio", "Screen", "Reactive", "System", "Game" };
 
     public EffectsPage(AppConfig config, Func<Profile> activeProfile)
     {
@@ -37,12 +38,15 @@ sealed class EffectsPage : DockPanel
         var title = new Label { Text = "Effects", Font = Theme.Title, AutoSize = true, Margin = new Padding(0, 0, 22, 0), ForeColor = Theme.Text, Anchor = AnchorStyles.Left };
         foreach (var c in Categories)
         {
-            var chip = new FlatBtn(c, null, BtnKind.Quiet) { Margin = new Padding(0, 0, 4, 0), Tag = c };
+            var chip = new FlatBtn(c, null, BtnKind.Quiet) { Margin = new Padding(0, 0, c == "On top" ? 22 : 4, 0), Tag = c };
             chip.Click += (_, _) => { category = (string)chip.Tag; Filter(); };
             chips.Controls.Add(chip);
         }
+        // the chips get a row of their own: with ten of them, title and search on one row didn't fit the narrowest window
         var head = new HRow { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bg, Margin = new Padding(0), RightFrom = search };
-        head.Controls.AddRange(new Control[] { title, chips, search });
+        head.Controls.AddRange(new Control[] { title, search });
+        var chipRow = new HRow { Dock = DockStyle.Top, Height = 36, BackColor = Theme.Bg, Margin = new Padding(0) };
+        chipRow.Controls.Add(chips);
         search.Box.TextChanged += (_, _) => Filter();
 
         foreach (var fx in Effects.Catalog)
@@ -66,6 +70,7 @@ sealed class EffectsPage : DockPanel
         Controls.Add(new DockPanel { Dock = DockStyle.Top, Height = 8, BackColor = Theme.Bg });
         Controls.Add(undo);
         Controls.Add(hint);
+        Controls.Add(chipRow);
         Controls.Add(head);
 
         tick.Tick += (_, _) => Animate();
@@ -101,7 +106,14 @@ sealed class EffectsPage : DockPanel
         foreach (FlatBtn chip in chips.Controls) chip.On = (string)chip.Tag == category;
         foreach (var c in cards)
         {
-            bool cat = category == "All" || (category == "Favourites" ? cfg.Favourites.Contains(c.Id) : c.Category == category);
+            bool cat = category switch
+            {
+                "All" => true,
+                "Favourites" => cfg.Favourites.Contains(c.Id),
+                "Play" => !c.Overlay,
+                "On top" => c.Overlay,
+                _ => c.Category == category,
+            };
             bool text = q.Length == 0 || c.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase) || c.About.Contains(q, StringComparison.CurrentCultureIgnoreCase);
             c.Visible = cat && text;
         }
@@ -499,6 +511,21 @@ static class EffectInfo
         ["ocean"] = "Layered blue waves with foam",
         ["fireworks"] = "Rockets bursting into falling sparks",
         ["nebula"] = "Swirling color clouds from a palette you pick",
+        ["candle"] = "Warm candlelight that flickers and gutters",
+        ["galaxy"] = "A spiral galaxy turning slowly",
+        ["kaleido"] = "Mirrored slices of color, turning",
+        ["synthwave"] = "An 80s sun sinking into a neon grid",
+        ["storm"] = "Dark clouds lit up by lightning",
+        ["silk"] = "Silky ribbons of color folding over",
+        ["plasmaball"] = "Glowing tendrils reaching for the glass",
+        ["interference"] = "Waves crossing into shifting patterns",
+        ["colorwaves"] = "Palette waves of changing width",
+        ["sparkle"] = "Glitter flashing over everything",
+        ["lightning"] = "Forked bolts and flashes",
+        ["shootingstars"] = "Streaks with long fading tails",
+        ["snow"] = "Snow drifting down in the wind",
+        ["bubbles"] = "Bubbles rising and wobbling",
+        ["fireflies"] = "Little lights wandering and glowing",
         ["spectrum"] = "Bars that move with your music",
         ["pulse"] = "Flashes on the beat",
         ["audiorainbow"] = "A rainbow that speeds up with the bass",
