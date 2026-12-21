@@ -237,7 +237,7 @@ public sealed class AudioInput : IDisposable
 
 public sealed class ScreenInput : IDisposable
 {
-    public const int W = 64, H = 36;
+    public const int W = 128, H = 72;   // enough for a sharp mirror; each LED then averages its own area (ScreenFx)
     DuplicationCapture dupl;
     readonly Rgba[] grabBuf = new Rgba[W * H];
     long dupRetry;
