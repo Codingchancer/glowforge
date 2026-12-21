@@ -130,7 +130,8 @@ public sealed class LightEngine : IDisposable
         foreach (var drv in new Drivers.IRgbDriver[]
                  { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesDriver(),
                    new Drivers.GoveeDriver(), new Drivers.LifxDriver(), new Drivers.NanoleafDriver(),
-                   new Drivers.CorsairSdkDriver(), new Drivers.MysticLightDriver(), new Drivers.AuraDriver(), new Drivers.LogitechSdkDriver() })
+                   new Drivers.CorsairSdkDriver(), new Drivers.MysticLightDriver(), new Drivers.AuraDriver(), new Drivers.LogitechSdkDriver(),
+                   new Drivers.PluginDriver() })
         {
             try
             {
