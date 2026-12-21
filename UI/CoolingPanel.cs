@@ -19,6 +19,7 @@ sealed class CoolingPanel : DockPanel
     readonly List<Card> built = new();
     public event Action Changed;
     public event Action RestartAsAdmin;
+    public event Action InstallPawnIo;
 
     public CoolingPanel(FanService fanService, AppConfig config)
     {
@@ -28,19 +29,24 @@ sealed class CoolingPanel : DockPanel
         Padding = new Padding(20, 14, 20, 6);
 
         // Without admin rights the page is one card that says why and offers the restart.
-        var top = new DockPanel { Dock = DockStyle.Top, Height = 150, Padding = new Padding(0, 6, 0, 0), Visible = !FanService.IsAdmin };
+        bool pawn = Installer.PawnIoInstalled;
+        var top = new DockPanel { Dock = DockStyle.Top, Height = 150, Padding = new Padding(0, 6, 0, 0), Visible = !FanService.IsAdmin || !pawn };
         var card = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 14, 18, 16) };
-        adminBtn.Click += (_, _) => RestartAsAdmin?.Invoke();
+        if (!pawn) adminBtn.Text = adminBtn.AccessibleName = "Install PawnIO";
+        adminBtn.Click += (_, _) => { if (pawn) RestartAsAdmin?.Invoke(); else InstallPawnIo?.Invoke(); };
         var btnRow = new DockPanel { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.Panel };
         btnRow.Controls.Add(adminBtn);
         card.Controls.Add(new Label
         {
-            Text = "GlowForge reads and controls the fan chip through the PawnIO driver, which Windows only allows for administrators. "
-                 + "Until then the BIOS keeps controlling your fans. You can still set up shared curves.",
+            Text = pawn
+                ? "GlowForge reads and controls the fan chip through the PawnIO driver, which Windows only allows for administrators. "
+                  + "Until then the BIOS keeps controlling your fans. You can still set up shared curves."
+                : "GlowForge controls fans through PawnIO, a small signed driver. Install PawnIO downloads its official setup, "
+                  + "asks for administrator once and restarts GlowForge. Until then the BIOS keeps controlling your fans.",
             Dock = DockStyle.Fill, Tag = "dim", Padding = new Padding(0, 4, 0, 0),
         });
         card.Controls.Add(btnRow);
-        card.Controls.Add(new Label { Text = "Fan control needs administrator rights", Font = Theme.Big, Dock = DockStyle.Top, Height = 24 });
+        card.Controls.Add(new Label { Text = pawn ? "Fan control needs administrator rights" : "Fan control needs the PawnIO driver", Font = Theme.Big, Dock = DockStyle.Top, Height = 24 });
         top.Controls.Add(card);
         status.Visible = FanService.IsAdmin;
 

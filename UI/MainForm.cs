@@ -179,6 +179,7 @@ sealed class MainForm : Form, IApiHost
 
         cooling.Changed += MarkDirty;
         cooling.RestartAsAdmin += RestartAsAdmin;
+        cooling.InstallPawnIo += () => RestartAsAdmin("--install-pawnio");
         SystemEvents.SessionEnding += OnSessionEnding;
 
         eng.Start();
@@ -1175,11 +1176,13 @@ sealed class MainForm : Form, IApiHost
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr rgn, uint flags);
 
     // PawnIO only opens for administrators. The new copy waits for this one to close (see Program.cs).
-    void RestartAsAdmin()
+    void RestartAsAdmin() => RestartAsAdmin("");
+
+    void RestartAsAdmin(string extra)
     {
         try
         {
-            Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--elevated-restart") { UseShellExecute = true, Verb = "runas" });
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath, ("--elevated-restart " + extra).Trim()) { UseShellExecute = true, Verb = "runas" });
         }
         catch (System.ComponentModel.Win32Exception) { return; }   // the user said no to the UAC prompt
         ExitApp();

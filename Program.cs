@@ -14,6 +14,12 @@ static class Program
         }
         if (args.Contains("--mcp")) { Engine.McpBridge.Run(); return; }
         if (args.Contains("--exit")) { UI.MainForm.AskRunningCopyToExit(); return; }
+        ApplicationConfiguration.Initialize();
+        if (args.Contains("--uninstall")) { UI.Installer.Uninstall(); return; }
+        if (args.Contains("--setup-admin")) { UI.Installer.SetupAdmin(args.Contains("--autostart")); return; }
+        // the downloaded single-file release offers to install itself
+        if (UI.Installer.ShouldOfferSetup && !args.Contains("--no-setup") && !args.Contains("--minimized") && UI.Installer.RunSetup()) return;
+        UI.Installer.EnsureFanGuard();
         using var mutex = new Mutex(true, "GlowForge_SingleInstance", out bool first);
         // "Restart as administrator": the old copy is still closing, so wait for it instead of quitting
         if (!first && args.Contains("--elevated-restart"))
@@ -36,7 +42,10 @@ static class Program
             MessageBox.Show("GlowForge hit an error and handed the fans back to the BIOS:\n\n" + e.Exception.Message, "GlowForge");
         };
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        ApplicationConfiguration.Initialize();
+        // "Install PawnIO" on the Cooling page restarts as admin with this flag
+        if (args.Contains("--install-pawnio") && Engine.FanService.IsAdmin && !UI.Installer.PawnIoInstalled
+            && UI.Installer.InstallPawnIo() is { } err)
+            MessageBox.Show(err, "GlowForge", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         Application.Run(new UI.MainForm(args.Contains("--minimized")));
     }
 }

@@ -40,9 +40,15 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 ## Requirements
 
 - Windows 10 or 11, 64-bit
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0), unless you use a self-contained build
+- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0), only for builds from source (the setup exe includes it)
 - Fan control only: run as administrator and install the [PawnIO](https://pawnio.eu) driver
 - Close SignalRGB, iCUE, RGB Fusion and OpenRGB first, so they don't fight over the devices
+
+## Install
+
+Download `GlowForge-Setup-<version>.exe` and run it. It installs for your user only (no admin rights needed), adds a Start menu entry and an entry under **Settings › Apps** to uninstall it. Tick **Control fans** to install the PawnIO driver (the official, signature-checked setup) and start GlowForge as administrator with Windows, after one UAC prompt. **Just run it** starts it without installing.
+
+Make the setup file with `.\tools\publish.ps1 -Setup` (a single self-contained exe, no .NET needed).
 
 ## Build and run
 
@@ -70,6 +76,7 @@ cd tests; dotnet test
 | `--minimized` | Start in the tray |
 | `--exit` | Close the running copy cleanly (fans back to BIOS, lights off) |
 | `--mcp` | Run as an MCP server over stdio |
+| `--uninstall` | Remove the installed copy, its shortcuts and startup entry |
 | `--probe` | Write a hardware report to `probe.txt` (`--gpu-scan`, `--fans` for more detail) |
 
 ## Settings and logs
