@@ -131,7 +131,7 @@ public sealed class LightEngine : IDisposable
                  { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesDriver(),
                    new Drivers.GoveeDriver(), new Drivers.LifxDriver(), new Drivers.NanoleafDriver(),
                    new Drivers.CorsairSdkDriver(), new Drivers.MysticLightDriver(), new Drivers.AuraDriver(), new Drivers.LogitechSdkDriver(),
-                   new Drivers.PluginDriver() })
+                   new Drivers.PluginDriver(), new Drivers.FuryRamDriver() })
         {
             try
             {
@@ -359,6 +359,7 @@ public sealed class LightEngine : IDisposable
             }
         }
         if (TestHeaders) RenderHeaderTest(t);
+        if (CountHeader >= 0) RenderCount();
 
         // brightness, the header test and layouts change LEDs without changing the canvas
         int total = 0;
@@ -374,7 +375,7 @@ public sealed class LightEngine : IDisposable
         }
         if (dirty) FrameVersion++;
 
-        if (TestHeaders || identifying != null || anyExternal) return true;
+        if (TestHeaders || CountHeader >= 0 || identifying != null || anyExternal) return true;
         foreach (var l in Active.Layers)
             if (l.Enabled && l.Opacity > 0 && !l.Effect.Still) return true;
         return false;
@@ -420,6 +421,25 @@ public sealed class LightEngine : IDisposable
     }
 
     static ReadOnlySpan<byte> Bytes(Rgba[] px) => System.Runtime.InteropServices.MemoryMarshal.AsBytes(px.AsSpan());
+
+    // ---- LED counter: the first CountLeds LEDs of one header lit green, the last of them white, the rest off ----
+
+    public volatile int CountHeader = -1, CountLeds;
+
+    void RenderCount()
+    {
+        int h = CountHeader, n = CountLeds;
+        foreach (var d in Devices)
+        {
+            if (d.Zones.Count == 0 || d.Zones[0].Name != (h == 0 ? "D_LED1" : "D_LED2")) continue;
+            for (int i = 0; i < d.LedCount; i++)
+            {
+                uint c = i == n - 1 ? 0xFFFFFFu : i < n ? 0x00B000u : 0;   // Out is 0xBBGGRR
+                d.Out[i] = c;
+                d.Shown[i] = Color.FromArgb((int)(c & 0xFF), (int)((c >> 8) & 0xFF), (int)((c >> 16) & 0xFF));
+            }
+        }
+    }
 
     // ---- ARGB header test: D_LED1 red, D_LED2 blue, with a white dot walking along each ----
 

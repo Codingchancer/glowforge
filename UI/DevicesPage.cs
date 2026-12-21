@@ -51,7 +51,7 @@ sealed class DevicesPage : DockPanel
         tick.Tick += (_, _) => Animate();
         VisibleChanged += (_, _) =>
         {
-            if (Visible) { Rebuild(); find.On = eng.TestHeaders; tick.Start(); } else tick.Stop();
+            if (Visible) { Rebuild(); find.On = eng.TestHeaders; tick.Start(); } else { tick.Stop(); EndCount(false); }
         };
     }
 
@@ -75,9 +75,13 @@ sealed class DevicesPage : DockPanel
         }
         if (devs.Length == 0)
             list.Controls.Add(new Label { Text = "No devices yet. Close other RGB apps, then click Rescan.", ForeColor = Theme.Dim, AutoSize = false, Height = 30 });
+        // a rescan makes new device objects: keep the same row open (the LED counter rescans when it starts)
+        if (open != null) open = devs.FirstOrDefault(d => d.Key == open.Key);
+        foreach (var r in rows) r.Expanded = r.Device == open;
         list.ResumeLayout();
         list.PerformLayout();
         UpdateCount(devs);
+        rows.FirstOrDefault(r => r.Expanded)?.ResumeCount();
     }
 
     void UpdateCount(RgbDevice[] devs)
@@ -125,6 +129,27 @@ sealed class DevicesPage : DockPanel
 
     internal int HeaderCount(int h) => cfg.ArgbLeds != null && cfg.ArgbLeds.Length > h ? cfg.ArgbLeds[h] : 0;
 
+    // LED counter: the header is driven with room for CountMax LEDs and lit up to the number being counted
+    internal int Counting => cfg.CountingHeader;
+    internal void StartCount(int h, int n)
+    {
+        lock (eng.Sync) cfg.CountingHeader = h;
+        eng.CountLeds = Math.Clamp(n, 1, AppConfig.CountMax);
+        eng.CountHeader = h;
+        eng.Reconnect();
+    }
+    internal void SetCount(int n) { eng.CountLeds = Math.Clamp(n, 1, AppConfig.CountMax); eng.Touch(); }
+    internal int CountNow => eng.CountLeds;
+    internal void EndCount(bool save)
+    {
+        int h = cfg.CountingHeader;
+        if (h < 0) return;
+        eng.CountHeader = -1;
+        lock (eng.Sync) cfg.CountingHeader = -1;
+        if (save && HeaderCount(h) != eng.CountLeds) SetHeaderCount(h, eng.CountLeds);   // reconnects
+        else eng.Reconnect();
+    }
+
     internal void SetHeaderCount(int h, int n)
     {
         var cur = cfg.ArgbLeds is { Length: >= 2 } a ? a.ToArray() : new[] { 0, 0 };
@@ -153,6 +178,7 @@ sealed class DeviceRow : Panel
     readonly Slider bright = new() { Minimum = 0, Maximum = 100, AutoSize = false, Width = 220 };
     readonly FlatBtn identify;
     readonly Field leds = new("Detect", "LEDs on this header") { Width = 80 };
+    readonly FlatBtn countBtn;
     readonly Label ledsLabel = new() { Text = "LEDs on header", AutoSize = true, ForeColor = Theme.Dim, Font = Theme.Small };
     readonly Label nameLabel = new() { Text = "Name", AutoSize = true, ForeColor = Theme.Dim, Font = Theme.Small };
     bool expanded, syncing;
@@ -217,10 +243,38 @@ sealed class DeviceRow : Panel
         bright.ValueChanged += (_, _) => { if (!syncing) page.Edit(d, l => l.Brightness = bright.Value / 100f); };
         identify = new FlatBtn("Identify", () => page.Identify(Device), BtnKind.Normal, "\uE7B3") { Tip = "Flash this device white for 3 seconds" };
         identify.Fit();
-        leds.Box.Leave += (_, _) => SaveLeds();
-        leds.Box.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveLeds(); } };
-        Theme.Tips.SetToolTip(leds.Box, "How many LEDs are on this ARGB header. Leave empty to detect. Use Find my LEDs to count them.");
-        foreach (Control c in new Control[] { nameLabel, name, bright, identify, leds, ledsLabel }) { c.Visible = false; Controls.Add(c); }
+        leds.Box.Leave += (_, _) => { if (!CountingHere) SaveLeds(); };
+        leds.Box.KeyDown += (_, e) =>
+        {
+            if (CountingHere)
+            {
+                int step = e.KeyCode switch { Keys.Up or Keys.Right => 1, Keys.Down or Keys.Left => -1, Keys.PageUp => 10, Keys.PageDown => -10, _ => 0 };
+                if (step != 0) { e.SuppressKeyPress = e.Handled = true; page.SetCount(page.CountNow + step); ShowCount(); return; }
+                if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; StopCount(false); return; }
+            }
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; if (CountingHere) StopCount(true); else SaveLeds(); }
+        };
+        leds.Box.TextChanged += (_, _) =>
+        {
+            if (CountingHere && !syncing && int.TryParse(leds.Box.Text.Trim(), out int n) && n > 0) page.SetCount(n);
+        };
+        Theme.Tips.SetToolTip(leds.Box, "How many LEDs are on this ARGB header. Leave empty to detect, or press Count to find out.");
+        countBtn = new FlatBtn("Count", null, BtnKind.Quiet, "\uE8EF")
+        {
+            Tip = "Lights this header green up to the number in the box. Press the arrow keys until the white LED is the last one on your last fan or strip, then Done.",
+        };
+        countBtn.Click += (_, _) =>
+        {
+            if (CountingHere) { StopCount(true); return; }
+            int h = DevicesPage.Header(Device);
+            if (h < 0) return;
+            page.EndCount(false);
+            page.StartCount(h, page.HeaderCount(h) > 0 ? page.HeaderCount(h) : Math.Max(1, Device.LedCount));
+            ShowCount();
+            leds.Box.Focus();
+        };
+        countBtn.Fit();
+        foreach (Control c in new Control[] { nameLabel, name, bright, identify, leds, ledsLabel, countBtn }) { c.Visible = false; Controls.Add(c); }
 
         int t = 0;
         foreach (Control c in new Control[] { on, tools, name, bright, identify, leds }) c.TabIndex = t++;
@@ -248,6 +302,44 @@ sealed class DeviceRow : Panel
         page.Edit(Device, l => l.Label = v);
         AccessibleName = Device.DisplayName;
         Invalidate();
+    }
+
+    bool CountingHere => page.Counting >= 0 && page.Counting == DevicesPage.Header(Device);
+
+    // the counter's number in the box, and the button and caption for counting or not
+    void ShowCount()
+    {
+        bool was = syncing;
+        syncing = true;
+        leds.Box.Text = page.CountNow.ToString();
+        leds.Box.SelectionStart = leds.Box.Text.Length;
+        syncing = was;
+        CountUi();
+    }
+
+    void CountUi()
+    {
+        bool c = CountingHere;
+        string text = c ? "Done" : "Count";
+        if (countBtn.Text == text) return;
+        countBtn.Text = text;
+        countBtn.Fit();
+        ledsLabel.Text = c ? "Press \u2191 \u2193 until white is the last LED" : "LEDs on header";
+        PerformLayout();
+    }
+
+    // after a rescan rebuilt this row in the middle of counting
+    public void ResumeCount()
+    {
+        if (!CountingHere) return;
+        ShowCount();
+        leds.Box.Focus();
+    }
+
+    void StopCount(bool save)
+    {
+        page.EndCount(save);
+        Sync();
     }
 
     void SaveLeds()
@@ -279,7 +371,8 @@ sealed class DeviceRow : Panel
         name.Box.PlaceholderText = Device.ShortName ?? Device.Name;
         bright.Value = (int)Math.Round(Math.Clamp(Device.Layout.Brightness, 0, 1) * 100);
         int h = DevicesPage.Header(Device);
-        leds.Box.Text = h >= 0 && page.HeaderCount(h) > 0 ? page.HeaderCount(h).ToString() : "";
+        if (CountingHere) ShowCount();
+        else { leds.Box.Text = h >= 0 && page.HeaderCount(h) > 0 ? page.HeaderCount(h).ToString() : ""; CountUi(); }
         AccessibleName = Device.DisplayName;
         syncing = false;
         Invalidate();
@@ -296,7 +389,8 @@ sealed class DeviceRow : Panel
             BackColor = tools.BackColor = value ? Theme.Input : Theme.Panel;   // the swatches and fields clear to their parent's colour
             bool hdr = DevicesPage.Header(Device) >= 0;
             nameLabel.Visible = name.Visible = bright.Visible = identify.Visible = value;
-            leds.Visible = ledsLabel.Visible = value && hdr;
+            leds.Visible = ledsLabel.Visible = countBtn.Visible = value && hdr;
+            if (!value && CountingHere) StopCount(false);
             more.Glyph = value ? "\uE70E" : "\uE70D";
             more.AccessibleName = value ? "Fewer settings" : "More settings";
             PerformLayout();
@@ -340,6 +434,7 @@ sealed class DeviceRow : Panel
         identify.Location = new Point(bright.Right + 28, field);
         ledsLabel.Location = new Point(identify.Right + 28, y);
         leds.Location = new Point(identify.Right + 28, field);
+        countBtn.Location = new Point(leds.Right + 6, field + (leds.Height - countBtn.Height) / 2);
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
