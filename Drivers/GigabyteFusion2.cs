@@ -54,6 +54,7 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
         for (int s = 0; s < 2; s++)
         {
             int manual = cfg.ArgbLeds != null && cfg.ArgbLeds.Length > s ? cfg.ArgbLeds[s] : 0;
+            if (s == cfg.CountingHeader) { counts[s] = AppConfig.CountMax; continue; }   // counting: room for the longest chain
             int scanned = manual > 0 ? 0 : Scan(s);
             // the scan often reports nothing for plain ARGB fans: fall back to 60 like SignalRGB
             counts[s] = manual > 0 ? manual : scanned > 0 ? scanned : 60;

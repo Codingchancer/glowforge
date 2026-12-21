@@ -144,6 +144,8 @@ public sealed class AppConfig
     public string ApiToken = "";
     public bool UseOpenRgb;
     public int[] ArgbLeds = { 0, 0 };   // D_LED1/D_LED2 LED counts, 0 = detect
+    [JsonIgnore] public int CountingHeader = -1;   // header being counted on the Devices page: driven with CountMax LEDs
+    public const int CountMax = 300;
     public string ActiveProfile = "Rainbow + Ripples";
     public Dictionary<string, DeviceLayout> Layouts = new();
     public Dictionary<string, FanSetting> Fans = new();   // fan header id -> setting (lock the AppConfig to change)
