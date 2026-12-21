@@ -14,8 +14,12 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
     HidDevice hid;
     int len = 64;
     readonly int[][] order = new int[3][];   // [header] -> {r, g, b} byte positions
+    // IT5711: the onboard strips (I/O cover 0x64, chipset 0x65, 32 LEDs each) also take direct packets; Gigabyte's
+    // software leaves them in direct mode, where the 0x20/0x28 effect packets are ignored, so both are sent
+    int[][] onboardDirect;   // null on other chips; else byte order for 0x64 and 0x65
 
     sealed class Part { public int Kind; public byte Header; public int Strip; }
+    const int OnboardLeds = 32;
 
     byte[] Pkt() { var b = new byte[len]; b[0] = 0xCC; return b; }
 
@@ -46,12 +50,15 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
         order[0] = Calib(info, 44);
         order[1] = Calib(info, 48);
         order[2] = new[] { 0, 1, 2 };
+        onboardDirect = null;
         int headers = dev.Pid == 0x5711 ? 3 : 2;
         if (headers == 3)
         {
             Cmd(0x61);
             var cal = Pkt();
-            if (hid.GetFeature(cal)) order[2] = Calib(cal, 4);
+            bool got = hid.GetFeature(cal);
+            if (got) order[2] = Calib(cal, 4);
+            onboardDirect = got ? new[] { Calib(cal, 12), Calib(cal, 16) } : new[] { new[] { 0, 1, 2 }, new[] { 0, 1, 2 } };
         }
 
         if ((flags & 0x02) != 0) Cmd(0x48, 0);          // lamp array (Windows Dynamic Lighting) off
@@ -126,7 +133,7 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
             // one LED, and each change restarts the board's static effect: 20 updates a second is plenty
             long now = Environment.TickCount64;
             if (now < nextOnboard) return false;
-            nextOnboard = now + 50;
+            nextOnboard = now + (onboardDirect != null ? 100 : 50);   // IT5711 sends 6 packets per change: 10 a second leaves the headers their rate
             sent[d] = (uint[])colors.Clone();
             uint c = colors[0];
             var p = Pkt();
@@ -137,7 +144,26 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
             p[14] = B(c); p[15] = G(c); p[16] = R(c);
             queue.Add(p);
             var apply = Pkt(); apply[1] = 0x28; apply[2] = 0xFF;
+            if (onboardDirect != null) apply[3] = 0x06;   // IT5711: also zones 9 and 10 (I/O cover, chipset)
             queue.Add(apply);
+            if (onboardDirect != null)
+                for (int k = 0; k < 2; k++)
+                    for (int start = 0; start < OnboardLeds; start += 19)
+                    {
+                        int cnt = Math.Min(19, OnboardLeds - start);
+                        var dp = Pkt();
+                        dp[1] = (byte)(0x64 + k);
+                        int boff = start * 3;
+                        dp[2] = (byte)(boff & 0xFF); dp[3] = (byte)(boff >> 8);
+                        dp[4] = (byte)(cnt * 3);
+                        var oo = onboardDirect[k];
+                        for (int i = 0; i < cnt; i++)
+                        {
+                            int at = 5 + i * 3;
+                            dp[at + oo[0]] = R(c); dp[at + oo[1]] = G(c); dp[at + oo[2]] = B(c);
+                        }
+                        queue.Add(dp);
+                    }
             return true;
         }
         // each packet writes 19 LEDs at its own offset, so only the packets whose LEDs changed are sent: the
