@@ -11,6 +11,7 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 - Layers: stack effects and limit each one to a zone.
 - A canvas where you place each device where it really sits in the case, with snapping, zoom (Ctrl+wheel) and undo/redo.
 - Profiles that switch on their own when a game or app starts.
+- ARGB fans and strips can't report their LED count, so Devices › a header › Count lights it green up to a number you change with the arrow keys: stop when the white LED is the last one.
 - Screen Ambience mirrors any monitor onto your LEDs.
 - Game Events reacts to health, flashbangs, kills and the bomb timer in CS2, Dota 2 and League of Legends.
 
@@ -42,7 +43,7 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 | LIFX bulbs and strips | LIFX LAN protocol (Settings › Add devices › LIFX) |
 | Nanoleaf panels | Nanoleaf OpenAPI (Settings › Add devices › Nanoleaf, hold the power button 5 s to pair) |
 | Razer devices | Razer Chroma SDK (needs Razer Synapse; Settings › Add devices › Razer) |
-| SteelSeries per-key keyboards | SteelSeries GG's GameSense API (needs GG; Settings › Add devices › SteelSeries) |
+| SteelSeries per-key keyboards | SteelSeries GG's GameSense API (needs GG; on by itself when a SteelSeries keyboard is plugged in) |
 | Corsair devices | iCUE SDK (needs iCUE running and `iCUESDK.x64_2019.dll` from Corsair's SDK next to GlowForge.exe; Settings › Add devices › Corsair iCUE) |
 | MSI boards and devices | Mystic Light SDK (needs MSI Center; Settings › Add devices › MSI) |
 | ASUS Aura devices | Aura's COM interface (needs Armoury Crate; Settings › Add devices › ASUS) |
@@ -50,6 +51,7 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 | Lian Li UNI hubs (SL, AL, SL V2, AL V2, SL Infinity) | Built-in USB HID driver (fan speeds only) |
 | NZXT Kraken X53/X63/X73, Z, 2023, 2024 | Built-in USB HID driver (pump and fan speeds, liquid temperature) |
 | Any USB HID device | A JavaScript plugin in `plugins\` |
+| Kingston FURY Beast/Renegade RGB DDR5 | SMBus through PawnIO (admin; only sticks whose SPD says FURY RGB are touched) |
 | Anything OpenRGB supports | Optional, through OpenRGB's SDK server |
 | Fan headers on most boards | LibreHardwareMonitor + PawnIO |
 
