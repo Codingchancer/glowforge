@@ -139,6 +139,8 @@ sealed class MainForm : Form, IApiHost
 
         tray = new NotifyIcon { Icon = Icon, Text = "GlowForge", Visible = true, ContextMenuStrip = BuildTrayMenu() };
         tray.DoubleClick += (_, _) => ShowWindow();
+        tray.BalloonTipClicked += (_, _) => { if (pendingUpdate != null && !updating && cfg.Updates == "Ask") InstallUpdate(pendingUpdate, true); };
+        Updater.Clean();
 
         view.SelectionChanged += SyncDeviceSelection;
         view.PickChanged += OnPickChanged;
@@ -591,12 +593,30 @@ sealed class MainForm : Form, IApiHost
             tray.ShowBalloonTip(1500, "GlowForge", "API address and token copied", ToolTipIcon.None);
         };
         m.Opening += (_, _) => { apiItem.Checked = cfg.ApiEnabled; apiCopy.Visible = cfg.ApiEnabled && api != null; };
+        var updates = new ToolStripMenuItem("Updates");
+        foreach (var (mode, text) in new[] { ("Auto", "Install updates by themselves"), ("Ask", "Ask me first"), ("Off", "Don't check") })
+        {
+            var item = new ToolStripMenuItem(text) { Tag = mode };
+            item.Click += (_, _) => { cfg.Updates = mode; MarkDirty(); };
+            updates.DropDownItems.Add(item);
+        }
+        var checkNow = new ToolStripMenuItem("Check for updates now");
+        checkNow.Click += (_, _) => { _ = CheckForUpdate(true); };
+        updates.DropDownItems.Add(new ToolStripSeparator());
+        updates.DropDownItems.Add(checkNow);
+        var version = new ToolStripMenuItem("") { Enabled = false };
+        updates.DropDownItems.Add(version);
+        updates.DropDownOpening += (_, _) =>
+        {
+            foreach (var i in updates.DropDownItems.OfType<ToolStripMenuItem>()) if (i.Tag is string t) i.Checked = t == cfg.Updates;
+            version.Text = $"This is version {Updater.Current}" + (Updater.CanUpdate ? "" : " (not the installed copy: no updates)");
+        };
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
         var gameMode = new ToolStripMenuItem("Game mode: hold GPU lights and read sensors less often in full-screen games") { CheckOnClick = true };
         gameMode.Click += (_, _) => { cfg.GameMode = gameMode.Checked; MarkDirty(); };
         m.Opening += (_, _) => gameMode.Checked = cfg.GameMode;
         var add = BuildAddDevicesMenu(wled, e131, hue, chroma, steel, useOrgb, address);
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, gameMode, autoClose, new ToolStripSeparator(), add, reconnect, argb, test, new ToolStripSeparator(), restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, gameMode, autoClose, updates, new ToolStripSeparator(), add, reconnect, argb, test, new ToolStripSeparator(), restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }
@@ -1179,6 +1199,83 @@ sealed class MainForm : Form, IApiHost
 
         if (++slowTicks % 4 != 0) return;
         Automate();
+        UpdateTick();
+    }
+
+    // ---------------- updates from GitHub releases (Engine/Updater.cs) ----------------
+
+    long nextUpdateCheck = Environment.TickCount64 + 60_000;   // a minute after start, then every 6 hours
+    Updater.Release pendingUpdate;                             // newer release waiting (Auto: for the game to end; Ask: for a yes)
+    bool updating, askedForUpdate;
+
+    void UpdateTick()
+    {
+        if (updating) return;
+        if (pendingUpdate != null && cfg.Updates == "Auto" && !GameMode.Active) { InstallUpdate(pendingUpdate, false); return; }
+        if (Environment.TickCount64 < nextUpdateCheck || cfg.Updates == "Off" || !Updater.CanUpdate) return;
+        nextUpdateCheck = Environment.TickCount64 + 6 * 3600_000L;
+        _ = CheckForUpdate(false);
+    }
+
+    // manual: Settings › Check for updates now (says what it found, and asks before installing)
+    async Task CheckForUpdate(bool manual)
+    {
+        Updater.Release r;
+        try { r = await Updater.Latest(); }
+        catch (Exception ex)
+        {
+            DevLog.Write("update check failed: " + ex.Message);
+            if (manual) Dialog.Okay(this, "Updates", "Couldn't reach GitHub to check for updates (" + ex.Message + ").", "OK");
+            return;
+        }
+        if (!Updater.IsNewer(r))
+        {
+            if (manual) Dialog.Okay(this, "Updates", $"GlowForge {Updater.Current} is the newest version.", "OK");
+            return;
+        }
+        DevLog.Write($"update: {r.Tag} is out (this is {Updater.Current})");
+        if (!Updater.CanUpdate)
+        {
+            if (manual) Dialog.Okay(this, "Updates", $"GlowForge {r.Version} is out. This copy isn't the installed one, so it can't update itself: download {r.Name} from github.com/{Updater.Repo}/releases.", "OK");
+            return;
+        }
+        // installed before, yet this copy still reports an older version: the release's exe carries the wrong version
+        // number (publish.ps1 -Version), and installing it again would loop every 6 hours
+        if (r.Tag == cfg.UpdatedTo)
+        {
+            DevLog.Write($"update: {r.Tag} was installed already but this copy says {Updater.Current}; not installing it again");
+            if (manual) Dialog.Okay(this, "Updates", $"Release {r.Tag} is already installed, but its program says version {Updater.Current}. It was probably built without -Version {r.Version}; it won't be installed again.", "OK");
+            return;
+        }
+        pendingUpdate = r;
+        if (manual) { InstallUpdate(r, true); return; }
+        if (cfg.Updates == "Ask" && !askedForUpdate)
+        {
+            askedForUpdate = true;
+            tray.ShowBalloonTip(10000, "GlowForge update", $"Version {r.Version} is out. Click here to install it.", ToolTipIcon.Info);
+        }
+    }
+
+    async void InstallUpdate(Updater.Release r, bool ask)
+    {
+        if (updating) return;
+        if (ask && !Dialog.Confirm(this, "Update GlowForge", $"Install GlowForge {r.Version}? It closes for a few seconds (fans go back to the BIOS meanwhile) and starts again on the new version. Your settings stay.", "Install")) return;
+        updating = true;
+        tray.ShowBalloonTip(5000, "GlowForge update", $"Downloading version {r.Version}…", ToolTipIcon.Info);
+        try
+        {
+            string file = await Updater.Download(r);
+            cfg.UpdatedTo = r.Tag;
+            try { lock (eng.Sync) cfg.Save(); } catch { }
+            Updater.Install(file);   // the setup asks this copy to exit, then starts the new one
+        }
+        catch (Exception ex)
+        {
+            updating = false;
+            pendingUpdate = null;    // tried: wait for the next check instead of retrying every second
+            DevLog.Write("update failed: " + ex.Message);
+            tray.ShowBalloonTip(8000, "GlowForge update", "The update didn't install: " + ex.Message, ToolTipIcon.Warning);
+        }
     }
 
     string lastExe;

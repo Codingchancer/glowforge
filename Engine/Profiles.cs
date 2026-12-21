@@ -126,6 +126,8 @@ public sealed class AppConfig
     public int Version;
     public float Brightness = 1;
     public bool StartMinimized;
+    public string Updates = "Auto";                       // updates from GitHub releases: Auto (install by themselves), Ask, Off
+    public string UpdatedTo = "";                         // the release tag last installed by the updater (never installed twice)
     public List<string> E131 = new();                     // E1.31 receivers: "host:start universe:LED count"
     public List<string> Wled = new();                     // WLED controllers, by IP address or host name
     public string HueBridge = "", HueUser = "";           // paired Philips Hue bridge (Settings › Philips Hue)

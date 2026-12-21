@@ -53,6 +53,14 @@ This file was last brought up to date on **21 Dec 2026, evening** (after PR #2).
   - ~~IT5711 onboard LEDs ignored~~ Done 21 Dec: on IT5711 the board colour also goes out as direct packets to `0x64` (I/O cover) and `0x65` (chipset), 32 LEDs each, byte order from the `0x61` reply at 12..15 and 16..19, and the `0x28` apply mask includes zones 9 and 10 (`0x600`). 10 board updates a second on that chip. **Not tried on a 5711 board yet.**
   - "Close apps that fight GlowForge" (on by default) closes FanControl every 15 s. The brother has FanControl installed: if he relies on it, his fans go back to the BIOS whenever GlowForge runs.
   - The fan chips on the B850 (Super I/O model) and whether LHM 0.9.6 supports them are unknown: read `fans.log` on his PC.
+- **Auto updates from GitHub (21 Dec 2026)** (`Engine/Updater.cs`, `MainForm.UpdateTick`, `AppConfig.Updates` = Auto/Ask/Off, Settings › Updates):
+  - **Check:** GitHub's public "latest release" API for `Codingchancer/glowforge`, a minute after start and then every 6 h. No token is needed.
+  - **What counts as an update:** the tag (`vYYYY.MM.DD.N`) must be newer than the assembly version, which `publish.ps1 -Setup -Version` stamps in. The release must have a `GlowForge-Setup-*.exe` file with a `sha256:` digest.
+  - **Download:** into `Program Files\GlowForge\update\`, from github.com (or GitHub's download host) only. Size and SHA-256 are checked against the API.
+  - **Install:** runs the setup with `--install [--autostart]`. That path closes the running copy with the exit message (fans back to the BIOS), copies the new file in and starts it again through `--setup-admin`.
+  - **When it updates:** only an installed, admin, single-file copy (`Updater.CanUpdate`). Auto waits while game mode is on. A failed download waits for the next check.
+  - **Publishing releases:** every release reaches both PCs on its own within 6 h, so only publish builds that have been tried. The setup must be built with `-Version` set to the tag's number, or the installed copy keeps seeing itself as older and reinstalls the same release.
+  - **Not tried on Windows yet.**
 - **Lian Li USB devices in general:** GlowForge has no Lian Li lighting driver; the UNI hub driver only does fan speeds and is off by default. Each scan now writes every Lian Li USB device (VID `0CF2`) to `devices.log`, and `--probe` lists HID devices from Lian Li (`0CF2`), Nuvoton (`0416`) and NZXT (`1E71`) too. **Next:** get the model and the probe line from the user, then write a driver for it.
 
 

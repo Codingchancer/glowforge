@@ -68,6 +68,8 @@ Download `GlowForge-Setup-<version>.exe` and run it. It installs to Program File
 
 Make the setup file with `.\tools\publish.ps1 -Setup` (a single self-contained exe, no .NET needed).
 
+**Updates:** the installed copy checks GitHub for a new release a minute after it starts and every 6 hours after that. When one is out, it downloads that release's setup and installs it. The download must come from this repository's releases and match the SHA-256 that GitHub lists for it. GlowForge closes cleanly for a few seconds (fans back to the BIOS) and starts again on the new version, and settings stay. While a full-screen game is in front, it waits until the game ends. Use Settings › Updates to pick **Install updates by themselves** (the default), **Ask me first** or **Don't check**, or to press **Check for updates now**. Builds from source and portable copies never update themselves.
+
 GlowForge always runs as administrator (fan control needs it). Setup asks once and makes the
 "GlowForge Admin Launch" task, so later starts go through it with no UAC prompt. That task is only made for a copy in
 Program Files, where no other program can replace the exe; a copy anywhere else asks at each start.
