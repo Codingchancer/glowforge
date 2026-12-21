@@ -102,6 +102,14 @@ public sealed class LifxDriver : IRgbDriver
         catch (SocketException) { return false; }
     }
 
+    public static ushort[] HsbkOf(uint c)
+    {
+        Span<byte> b = stackalloc byte[8];
+        Hsbk(c, b);
+        return new[] { BinaryPrimitives.ReadUInt16LittleEndian(b), BinaryPrimitives.ReadUInt16LittleEndian(b[2..]),
+                       BinaryPrimitives.ReadUInt16LittleEndian(b[4..]), BinaryPrimitives.ReadUInt16LittleEndian(b[6..]) };
+    }
+
     // 0xBBGGRR -> hue, saturation, brightness (0..65535 each) and a white point
     static void Hsbk(uint c, Span<byte> dst)
     {

@@ -18,11 +18,14 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 - Curves based on CPU, GPU or any other sensor, plus shared Silent, Balanced and Performance curves for all fans at once.
 - Calibration finds each fan's lowest and highest speed.
 - A safety guard hands the fans back to the BIOS if GlowForge crashes, is killed or freezes.
+- Lian Li UNI hubs and NZXT Kraken coolers (fans, pump, liquid temperature) on the same page (Settings › Add devices › Fan hubs and AIO coolers).
 
 **Also**
 - A Monitoring page with temperatures, load and sensor history.
 - A Wireless page with battery and settings for Logitech LIGHTSPEED headsets and mice (PRO X 2, G502 X).
 - Tray icon, hotkeys and pause.
+- Game mode: in full-screen games the GPU lights hold their colour, sensors are read less often and GlowForge's threads run at low priority (Windows EcoQoS), so frame times stay smooth.
+- Device plugins: drop a JavaScript file in `plugins\` to add a USB HID device (see [docs/Plugins.md](docs/Plugins.md)).
 - A local REST API, an MCP server for AI assistants, WLED and E1.31 output, and an OpenRGB SDK server.
 
 ## Supported hardware
@@ -33,10 +36,20 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 | Corsair K70 RGB MK.2 | Built-in USB HID driver |
 | Gigabyte RTX 4070 SUPER (Gaming OC, Aero OC, Eagle OC) | Built-in, over NVIDIA's NVAPI I2C |
 | Windows Dynamic Lighting (LampArray) devices | Built-in |
-| WLED / E1.31 controllers | Network |
-| Philips Hue colour lights | Bridge's local API (Settings › Philips Hue, press the link button once) |
-| Razer devices | Razer Chroma SDK (needs Razer Synapse; Settings › Razer Chroma devices) |
-| SteelSeries per-key keyboards | SteelSeries GG's GameSense API (needs GG; Settings › SteelSeries keyboard) |
+| WLED / E1.31 controllers | Network (Settings › Add devices) |
+| Philips Hue colour lights | Bridge's local API (Settings › Add devices › Philips Hue, press the link button once) |
+| Govee lights and strips | Govee LAN API (turn on LAN Control in the Govee app; Settings › Add devices › Govee) |
+| LIFX bulbs and strips | LIFX LAN protocol (Settings › Add devices › LIFX) |
+| Nanoleaf panels | Nanoleaf OpenAPI (Settings › Add devices › Nanoleaf, hold the power button 5 s to pair) |
+| Razer devices | Razer Chroma SDK (needs Razer Synapse; Settings › Add devices › Razer) |
+| SteelSeries per-key keyboards | SteelSeries GG's GameSense API (needs GG; Settings › Add devices › SteelSeries) |
+| Corsair devices | iCUE SDK (needs iCUE running and `iCUESDK.x64_2019.dll` from Corsair's SDK next to GlowForge.exe; Settings › Add devices › Corsair iCUE) |
+| MSI boards and devices | Mystic Light SDK (needs MSI Center; Settings › Add devices › MSI) |
+| ASUS Aura devices | Aura's COM interface (needs Armoury Crate; Settings › Add devices › ASUS) |
+| Logitech G devices | Logitech LED SDK (needs G HUB; one colour per device) |
+| Lian Li UNI hubs (SL, AL, SL V2, AL V2, SL Infinity) | Built-in USB HID driver (fan speeds only) |
+| NZXT Kraken X53/X63/X73, Z, 2023, 2024 | Built-in USB HID driver (pump and fan speeds, liquid temperature) |
+| Any USB HID device | A JavaScript plugin in `plugins\` |
 | Anything OpenRGB supports | Optional, through OpenRGB's SDK server |
 | Fan headers on most boards | LibreHardwareMonitor + PawnIO |
 

@@ -114,6 +114,10 @@ public sealed class FanService : IDisposable
     long nextApply;
     object chip;                             // LHM's fan chip object, for the fan guard
     List<FanHub> hubs = new();               // USB fan hubs and AIO coolers (under `hw`)
+    volatile bool rediscover;
+
+    // Look for fan headers, hubs and coolers again (Settings › Fan hubs and AIO coolers was switched).
+    public void Rediscover() => rediscover = true;
     volatile bool guarded;
 
     public volatile string Status = "Starting…";
@@ -174,6 +178,12 @@ public sealed class FanService : IDisposable
         {
             FanGuard.Beat();
             HandedBackCheck();
+            if (rediscover)
+            {
+                rediscover = false;
+                RestoreAll();   // everything back to the BIOS / the hubs' own control before the list changes
+                Discover();
+            }
             // nothing found yet (e.g. PawnIO was started after GlowForge): look again every 10 s
             if (Headers.Length == 0 && Environment.TickCount64 >= nextDiscover)
             {
