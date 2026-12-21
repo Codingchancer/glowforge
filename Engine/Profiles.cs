@@ -136,6 +136,7 @@ public sealed class AppConfig
     public bool FanHubs;                                  // USB fan hubs and AIO coolers on the Cooling page (Settings)
     public bool GameMode = true;                          // full-screen game in front: hold GPU lights, read sensors less often
     public bool SteelSeries;                              // SteelSeries keyboard through SteelSeries GG (Settings)
+    public bool Ram = true;                               // Kingston FURY RGB RAM over SMBus (only written once its SPD says it is one)
     public bool SteelSeriesAuto = true;                   // ... also on by itself while a SteelSeries keyboard is plugged in, until the user sets it
     public List<string> Chroma = new();                   // Razer Chroma device kinds the user owns (keyboard, mouse…)
     public bool OrgbServer;                               // share devices with OpenRGB-protocol apps (Settings)

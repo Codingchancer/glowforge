@@ -75,4 +75,15 @@ public class DeviceBreadthTests
         Qos.Set(Qos.Level.High);
         Qos.Set(Qos.Level.Default);
     }
+
+    [Fact]
+    public void OnlyFuryRgbSticksAreLit()
+    {
+        Assert.True(FuryRamDriver.IsFuryRgb(0x01, 0x10));    // Beast RGB
+        Assert.True(FuryRamDriver.IsFuryRgb(0x00, 0x11));    // Renegade RGB
+        Assert.True(FuryRamDriver.IsFuryRgb(0x03, 0x12));    // Beast RGB white
+        Assert.False(FuryRamDriver.IsFuryRgb(0x01, 0x14));   // limited edition: other registers
+        Assert.False(FuryRamDriver.IsFuryRgb(0x01, 0x00));   // no lights
+        Assert.False(FuryRamDriver.IsFuryRgb(0x07, 0x10));
+    }
 }

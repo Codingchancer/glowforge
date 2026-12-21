@@ -623,6 +623,8 @@ sealed class MainForm : Form, IApiHost
         var aura = Toggle("ASUS Aura (Armoury Crate running)", () => cfg.Aura, v => cfg.Aura = v);
         var ghub = Toggle("Logitech G HUB, one colour for all its devices", () => cfg.LogitechSdk, v => cfg.LogitechSdk = v);
 
+        var ram = Toggle("Kingston FURY RGB RAM (DDR5, needs PawnIO and admin)", () => cfg.Ram, v => cfg.Ram = v);
+
         var hubs = new ToolStripMenuItem("Lian Li UNI hubs and NZXT Kraken coolers (Cooling page, not yet tried on real hardware)") { CheckOnClick = true };
         hubs.Click += (_, _) => { cfg.FanHubs = hubs.Checked; MarkDirty(); fans.Rediscover(); };
         add.DropDownOpening += (_, _) => hubs.Checked = cfg.FanHubs;
@@ -645,6 +647,8 @@ sealed class MainForm : Form, IApiHost
             Caption("Lights on your network"), hue, govee, lifx, nano, wled, e131,
             new ToolStripSeparator(),
             Caption("Through the maker's app"), icue, msi, aura, ghub, chroma, steel,
+            new ToolStripSeparator(),
+            Caption("Built into the PC"), ram,
             new ToolStripSeparator(),
             Caption("Fan hubs and AIO coolers"), hubs,
             new ToolStripSeparator(),
