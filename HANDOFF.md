@@ -44,7 +44,8 @@ This file was last brought up to date on **21 Dec 2026, evening** (after PR #2).
 **Fixed 21 Dec 2026, evening (user reports; compiled, not yet tried on the PC):**
 - **LED counter lagged everything:** the IT5702 driver resent every 19-LED packet of a changed device, so each step of the counter sent 16 packets (~64 ms) and the board and the other header waited behind it. `GigabyteFusion2Driver.Send` now sends only the packets whose LEDs changed (each packet carries its own offset). This also cuts USB traffic for effects that change part of a strip.
 - **RAM didn't update at 60 FPS:** `FuryRamDriver` was capped at 10 frames/s and slept 10 ms after every register (36 colour registers per stick, so 0.4 s for a full change). Now: up to 60 frames/s, no frame at all when nothing changed, register writes back to back inside the transaction, ~10 ms kept only after the closing write (without blocking), and a pace that grows 1 ms whenever the controller misses a write and shrinks after 300 clean frames. A rainbow changes all 36 registers per stick on every frame, so the real rate is set by the SMBus (OpenRGB users report the same slowness). Check `devices.log` and the status tooltip's per-device rate.
-- **Lian Li device not found:** GlowForge has no Lian Li lighting driver; the UNI hub driver only does fan speeds and is off by default. Each scan now writes every Lian Li USB device (VID `0CF2`) to `devices.log`, and `--probe` lists HID devices from Lian Li (`0CF2`), Nuvoton (`0416`) and NZXT (`1E71`) too. **Next:** get the model and the probe line from the user, then write a driver for it.
+- **Lian Li O11 Dynamic Razer Edition not found (brother's PC):** it is a Razer device (`1532:0F13`), not a Lian Li one. Synapse lights it as a Chroma Link product (5 virtual LEDs; the first is the colour of the whole case). `ChromaDriver` now turns Chroma Link on by itself while that case is plugged in (`AppConfig.ChromaAuto`, like `SteelSeriesAuto`), names the device after the case, and Settings shows it ticked; the first click on any Chroma kind keeps what was on and turns the automatic switching off. Needs Synapse running with Chroma apps allowed. A native Razer HID driver would need protocol facts that weren't found (OpenRGB and openrazer have no confirmed entry).
+- **Lian Li USB devices in general:** GlowForge has no Lian Li lighting driver; the UNI hub driver only does fan speeds and is off by default. Each scan now writes every Lian Li USB device (VID `0CF2`) to `devices.log`, and `--probe` lists HID devices from Lian Li (`0CF2`), Nuvoton (`0416`) and NZXT (`1E71`) too. **Next:** get the model and the probe line from the user, then write a driver for it.
 
 
 ---
@@ -156,6 +157,22 @@ bin\Release\net10.0-windows10.0.22621.0\GlowForge.exe
 | CPU | Ryzen 7 5700X3D | |
 
 On another PC, run `--probe` first and add drivers for what it lists.
+
+**Second PC: the user's brother's (it must work there too).** Reported 21 Dec 2026; what works on it is not yet known except the items below.
+
+| Part | Details | Code |
+|---|---|---|
+| Windows | 11 Pro 10.0.26300 | |
+| Motherboard | Gigabyte B850 GAMING WIFI6, BIOS F8. RGB chip ITE `048D:5711` | `Drivers/GigabyteFusion2.cs` (5711 is in its list) |
+| ARGB | 6 unbranded ARGB fans (Temu); which header and how many LEDs unknown (use Devices › Count) | |
+| CPU / cooler | Ryzen 7 7800X3D; Arctic 360 mm AIO, **no RGB** | |
+| GPU | ASUS RTX 5070 (`10DE:2F04`, subsystem `1043:89E6`), **no RGB**; the Gigabyte GPU driver leaves it alone | |
+| RAM | Kingston FURY `KF556C40…` 32 GB, 1 stick, lit | `Drivers/FuryRam.cs` |
+| Case | **Lian Li O11 Dynamic Razer Edition**: a Razer USB device `1532:0F13`, lit by Razer Synapse | `Drivers/Chroma.cs` (Chroma Link, on by itself) |
+| Keyboard | SteelSeries Apex Pro TKL `1038:1614` | `Drivers/SteelSeries.cs` (GG) |
+| Mouse | Razer Viper V3 Pro `1532:00C1` (no RGB) | |
+| Headset | Logitech PRO X 2 LIGHTSPEED `046D:0AF7` | `Engine/Headset.cs` |
+| Software | Synapse 4, SteelSeries GG, G HUB running; **SignalRGB running** (per-user install) and FanControl installed; PawnIO installed and running | |
 
 ---
 
