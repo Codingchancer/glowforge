@@ -44,12 +44,26 @@ public sealed class SteelSeriesDriver : IRgbDriver
         if (!r.IsSuccessStatusCode) throw new IOException($"GameSense {path}: {(int)r.StatusCode} {r.Content.ReadAsStringAsync().GetAwaiter().GetResult()}");
     }
 
+    // on because a SteelSeries keyboard is plugged in and the user hasn't set the switch (shown ticked in Settings)
+    public static volatile bool AutoOn;
+
+    static bool KeyboardPlugged()
+    {
+        try { return HidDevice.Enumerate(0x1038).Any(h => h.UsagePage == 1 && h.Usage == 6); }
+        catch { return false; }
+    }
+
     public List<RgbDevice> Detect(AppConfig cfg)
     {
         var list = new List<RgbDevice>();
-        if (!cfg.SteelSeries) return list;
+        AutoOn = false;
+        if (!cfg.SteelSeries)
+        {
+            if (!cfg.SteelSeriesAuto || !KeyboardPlugged()) return list;
+            AutoOn = true;
+        }
         addr = Address();
-        if (addr == null) { DevLog.Write("SteelSeries: GG not found (coreProps.json missing)"); return list; }
+        if (addr == null) { DevLog.Write("SteelSeries: GG not found (coreProps.json missing). Install SteelSeries GG to light the keyboard."); return list; }
         try
         {
             // 60 s without events before GG gives the lights back (the most it allows), so a short stall doesn't flicker

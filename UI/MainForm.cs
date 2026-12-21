@@ -524,8 +524,8 @@ sealed class MainForm : Form, IApiHost
         chroma.DropDownItems.Add(new ToolStripMenuItem("Needs Razer Synapse. Tick the kinds you own.") { Enabled = false });
         var autoClose = new ToolStripMenuItem("Close apps that fight GlowForge (SignalRGB, FanControl, iCUE…)") { CheckOnClick = true, Checked = cfg.AutoCloseConflicts };
         autoClose.Click += (_, _) => { cfg.AutoCloseConflicts = autoClose.Checked; MarkDirty(); if (autoClose.Checked) eng.Reconnect(); };
-        var steel = new ToolStripMenuItem("SteelSeries keyboard (needs SteelSeries GG)") { CheckOnClick = true, Checked = cfg.SteelSeries };
-        steel.Click += (_, _) => { cfg.SteelSeries = steel.Checked; MarkDirty(); eng.Reconnect(); };
+        var steel = new ToolStripMenuItem("SteelSeries keyboard (needs SteelSeries GG)") { CheckOnClick = true, Checked = cfg.SteelSeries || Drivers.SteelSeriesDriver.AutoOn };
+        steel.Click += (_, _) => { cfg.SteelSeries = steel.Checked; cfg.SteelSeriesAuto = false; MarkDirty(); eng.Reconnect(); };
         var e131 = new ToolStripMenuItem("E1.31 (sACN) devices…");
         e131.Click += (_, _) =>
         {
