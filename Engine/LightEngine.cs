@@ -116,6 +116,9 @@ public sealed class LightEngine : IDisposable
     void Connect()
     {
         Status = "Looking for devices…";
+        // apps that hold the same devices are closed before the scan, so GlowForge can open them
+        string closeNote = Config.AutoCloseConflicts ? Conflicts.CloseAll(Config) : null;
+        if (closeNote != null) Thread.Sleep(1000);   // let Windows release the devices they had open
         StopWorkers();
         var old = drivers.ToList();
         drivers.Clear();
@@ -168,7 +171,7 @@ public sealed class LightEngine : IDisposable
         string note = failNote;
         failNote = null;
         Status = (list.Count == 0 ? "No devices found — demo devices shown" : $"{list.Count} device{(list.Count == 1 ? "" : "s")} ({string.Join(", ", names)})")
-                 + orgb + (note != null ? " · " + note : "") + (conflict != null ? $" · ⚠ close {conflict}, it fights over the lights" : "");
+                 + orgb + (note != null ? " · " + note : "") + (closeNote != null ? " · " + closeNote : "") + (conflict != null ? $" · ⚠ close {conflict}, it fights over the lights" : "");
         Touch();
         DevicesChanged?.Invoke();
     }
@@ -184,7 +187,8 @@ public sealed class LightEngine : IDisposable
     }
 
     volatile int fpsCap;   // every layer's effect can't use more than this (e.g. Screen Ambience: 30), 0 = no cap
-    long nextGpuTry;
+    long nextGpuTry, nextConflictCheck;
+    Task conflictTask;
     Task gpuTry;
 
     void Loop()
@@ -211,6 +215,13 @@ public sealed class LightEngine : IDisposable
                 nextPoll = now + 2000;
                 try { Client.Poll(); } catch { Client.Close(); }
                 if (Client.DeviceListChanged) { Client.DeviceListChanged = false; connectTask = Task.Run(Connect); }
+            }
+
+            // something that fights over the devices started again (SignalRGB at logon, for example): close it, rescan
+            if (!busy && !Suspended && Config.AutoCloseConflicts && now >= nextConflictCheck && (conflictTask == null || conflictTask.IsCompleted))
+            {
+                nextConflictCheck = now + 15000;
+                conflictTask = Task.Run(() => { if (Conflicts.CloseAll(Config, services: false)?.StartsWith("Closed") == true) Reconnect(); });
             }
 
             // the GPU's RGB chip didn't answer at the last scan: ask it again every 30 s, and rescan once it does

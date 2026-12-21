@@ -89,22 +89,22 @@ static class Installer
                 k.SetValue("EstimatedSize", (int)(new FileInfo(Exe).Length / 1024), RegistryValueKind.DWord);
             }
 
-            // without fan control, start with Windows through the Run key (no admin needed)
             if (!Test)
                 using (var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
-                    if (autostart && !fans) run.SetValue("GlowForge", $"\"{Exe}\" --minimized"); else run.DeleteValue("GlowForge", false);
+                    run.DeleteValue("GlowForge", false);
 
-            if (fans)
+            if (!Test)
             {
-                // one UAC prompt: the installed copy installs PawnIO, makes the admin startup task and starts itself
+                // one UAC prompt: the installed copy makes its admin tasks (launch, and start with Windows if ticked),
+                // installs PawnIO if fan control is ticked, and starts itself as administrator
                 try
                 {
-                    Process.Start(new ProcessStartInfo(Exe, "--setup-admin" + (autostart ? " --autostart" : "")) { UseShellExecute = true, Verb = "runas" });
+                    Process.Start(new ProcessStartInfo(Exe, "--setup-admin" + (autostart ? " --autostart" : "") + (fans ? " --fans" : "")) { UseShellExecute = true, Verb = "runas" });
                     return null;
                 }
                 catch (System.ComponentModel.Win32Exception)
                 {
-                    // the prompt was declined: install without fan control
+                    // the prompt was declined: install without admin (GlowForge asks again when it starts)
                     if (autostart && !Test)
                         using (var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
                             run.SetValue("GlowForge", $"\"{Exe}\" --minimized");
@@ -117,10 +117,11 @@ static class Installer
     }
 
     // Runs elevated after install: PawnIO, the admin startup task, then GlowForge itself (as admin, through the task).
-    public static void SetupAdmin(bool autostart)
+    public static void SetupAdmin(bool autostart, bool fans)
     {
         string note = null;
-        if (!PawnIoInstalled) note = InstallPawnIo();
+        Startup.EnsureLaunchTask();
+        if (fans && !PawnIoInstalled) note = InstallPawnIo();
         if (autostart)
         {
             var err = Startup.Set(true);
@@ -132,7 +133,7 @@ static class Installer
             using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN GlowForge") { UseShellExecute = false, CreateNoWindow = true });
             p?.WaitForExit(5000);
         }
-        else Process.Start(new ProcessStartInfo(Exe, "--no-setup") { UseShellExecute = false, WorkingDirectory = Dir });
+        else if (!Startup.RunLaunchTask()) Process.Start(new ProcessStartInfo(Exe, "--no-setup") { UseShellExecute = false, WorkingDirectory = Dir });
     }
 
     // Downloads the official PawnIO setup, checks its signature and runs it. Returns a message on failure, or null.
@@ -170,7 +171,7 @@ static class Installer
         if (MessageBox.Show("Remove GlowForge and its settings? The BIOS takes the fans back, and the lights go off.\n\nThe PawnIO driver stays installed (other apps may use it); remove it under Settings > Apps if you want.",
                 "Uninstall GlowForge", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
         if (!Test) MainForm.AskRunningCopyToExit();
-        if (!Test) Startup.Set(false);
+        if (!Test) { Startup.Set(false); Startup.RemoveLaunchTask(); }
         foreach (var l in new[] { StartMenuLink, DesktopLink }) try { File.Delete(l); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey + KeyName, false); } catch { }
         // this exe is in the folder: delete it a few seconds after we've quit

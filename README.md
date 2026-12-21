@@ -53,6 +53,13 @@ Download `GlowForge-Setup-<version>.exe` and run it. It installs for your user o
 
 Make the setup file with `.\tools\publish.ps1 -Setup` (a single self-contained exe, no .NET needed).
 
+GlowForge always runs as administrator (fan control needs it). Setup asks once and makes the
+"GlowForge Admin Launch" task, so later starts go through it with no UAC prompt.
+
+It also closes apps that fight it over the same lights and fans (SignalRGB and its service, FanControl, iCUE,
+RGB Fusion, Gigabyte Control Center, OpenRGB unless GlowForge uses it), at start and every 15 s.
+Turn that off in Settings › Close apps that fight GlowForge. Synapse, SteelSeries GG and G HUB are never closed.
+
 ## Build and run
 
 ```powershell

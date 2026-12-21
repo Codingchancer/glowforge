@@ -522,6 +522,8 @@ sealed class MainForm : Form, IApiHost
         }
         chroma.DropDownItems.Add(new ToolStripSeparator());
         chroma.DropDownItems.Add(new ToolStripMenuItem("Needs Razer Synapse. Tick the kinds you own.") { Enabled = false });
+        var autoClose = new ToolStripMenuItem("Close apps that fight GlowForge (SignalRGB, FanControl, iCUE…)") { CheckOnClick = true, Checked = cfg.AutoCloseConflicts };
+        autoClose.Click += (_, _) => { cfg.AutoCloseConflicts = autoClose.Checked; MarkDirty(); if (autoClose.Checked) eng.Reconnect(); };
         var steel = new ToolStripMenuItem("SteelSeries keyboard (needs SteelSeries GG)") { CheckOnClick = true, Checked = cfg.SteelSeries };
         steel.Click += (_, _) => { cfg.SteelSeries = steel.Checked; MarkDirty(); eng.Reconnect(); };
         var e131 = new ToolStripMenuItem("E1.31 (sACN) devices…");
@@ -586,7 +588,7 @@ sealed class MainForm : Form, IApiHost
         };
         m.Opening += (_, _) => { apiItem.Checked = cfg.ApiEnabled; apiCopy.Visible = cfg.ApiEnabled && api != null; };
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, e131, hue, chroma, steel, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, autoClose, new ToolStripSeparator(), reconnect, argb, wled, e131, hue, chroma, steel, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }
