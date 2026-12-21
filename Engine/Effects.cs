@@ -593,10 +593,11 @@ sealed class ScreenFx : Effect
     readonly ChoiceParam mode;
     readonly FloatParam sat, smooth, gain;
     readonly BoolParam match;
+    readonly FloatParam wbG, wbB;
     readonly ChoiceParam monitor;
     Rgba[] prev, graded = Array.Empty<Rgba>();
     long gradedFrame = -1;
-    (float sat, float gain, bool match, int mode) gradedWith;
+    (float sat, float gain, bool match, int mode, float wbG, float wbB) gradedWith;
     readonly float[] binW = new float[Bins], binR = new float[Bins], binG = new float[Bins], binB = new float[Bins];
     const int Bins = 24;
     public ScreenFx()
@@ -608,6 +609,9 @@ sealed class ScreenFx : Effect
         sat = F("saturation", "Saturation", 0, 2, 1);
         gain = F("brightness", "Brightness", 0.5f, 3, 1);
         match = B("match", "Match the screen's colors on LEDs", true);
+        // the LEDs' white balance (with matching on): lower green or blue if white looks green- or blue-tinted
+        wbG = F("wbgreen", "LED green balance", 0.4f, 1, 0.75f);
+        wbB = F("wbblue", "LED blue balance", 0.4f, 1, 0.85f);
         smooth = F("smooth", "Smoothing", 0, 0.95f, 0.5f);
         monitor = Ch("monitor", "Monitor", 0, "Main monitor", "Monitor 2", "Monitor 3");
     }
@@ -617,19 +621,30 @@ sealed class ScreenFx : Effect
     // LEDs mix light, a monitor dims mid-tones (sRGB gamma): screen values sent as they are make mixed colors
     // (skin, teal, pastel) look washed out towards white. Take the hue and saturation from linear light, where
     // the LED mix matches the screen, but keep the brightness as the screen shows it, so dim scenes stay visible.
-    static Rgba Match(Rgba col)
+    Rgba Match(Rgba col)
     {
         float v = MathF.Max(col.R, MathF.Max(col.G, col.B));
         if (v <= 0) return Rgba.Black;
-        // green and blue LEDs look brighter than red at the same value (fans, the K70): tone them down a little, so
-        // a deep red on screen doesn't come out pink, and white isn't bluish (LED strip white balance ~255,190,215)
-        float r = Linear(col.R), g = Linear(col.G) * 0.75f, b = Linear(col.B) * 0.85f, m = MathF.Max(r, MathF.Max(g, b));
-        // a clearly colored pixel's leftover white (its smallest channel) is what turns a dark red pink on LEDs:
-        // take it out for vivid colors; greys, whites and pastels (low saturation) keep it
+        float r = Linear(col.R), g = Linear(col.G), b = Linear(col.B), m = MathF.Max(r, MathF.Max(g, b));
+        if (m <= 0) return Rgba.Black;
+        // A clearly colored pixel's leftover white (its smallest channel) is what turns a red pink on LEDs: take it
+        // out for vivid colors; greys, whites and pastels (low saturation) keep it. This is done before the white
+        // balance below: balancing first left more blue than green in every red, and reds came out pink.
         float mn = MathF.Min(r, MathF.Min(g, b)), sat = 1 - mn / m;
-        float t = Math.Clamp((sat - 0.5f) / 0.3f, 0, 1), w = mn * t * t * (3 - 2 * t);
-        r -= w; g -= w; b -= w; m -= w;
-        return new Rgba(r / m * v, g / m * v, b / m * v);
+        float t = Math.Clamp((sat - 0.4f) / 0.3f, 0, 1);
+        t = t * t * (3 - 2 * t);
+        float w = mn * t, span = m - w;
+        float qr = (r - w) / span, qg = (g - w) / span, qb = (b - w) / span;
+        // In a vivid color a faint third channel (crimson's bit of blue, a red's bit of green) is almost invisible
+        // on a monitor next to the main one, but an LED shows even a few percent of blue clearly: let the faintest
+        // tints go, without touching real mixes such as orange or purple.
+        float d = 0.07f * t;
+        qr = MathF.Max(0, (qr - d) / (1 - d)); qg = MathF.Max(0, (qg - d) / (1 - d)); qb = MathF.Max(0, (qb - d) / (1 - d));
+        // LED white balance: green and blue LEDs look brighter than red at the same value (Settings in the effect)
+        qg *= wbG.Value; qb *= wbB.Value;
+        float q = MathF.Max(qr, MathF.Max(qg, qb));
+        if (q <= 0) return Rgba.Black;
+        return new Rgba(qr / q * v, qg / q * v, qb / q * v);
     }
 
     // The screen's dominant color: the hue with the most vivid area wins (a plain average of a game scene is
@@ -688,7 +703,7 @@ sealed class ScreenFx : Effect
 
         // The color work (saturation, LED matching, brightness) runs once per captured screen pixel (64x36) and only
         // when a new screen frame or a setting changed, not for every canvas pixel (160x100) on every frame.
-        var with = (sat.Value, gain.Value, match.Value, mode.Index);
+        var with = (sat.Value, gain.Value, match.Value, mode.Index, wbG.Value, wbB.Value);
         if (s.Frame != gradedFrame || with != gradedWith || (mirror && graded.Length != s.Px.Length))
         {
             gradedFrame = s.Frame; gradedWith = with;
