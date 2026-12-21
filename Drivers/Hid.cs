@@ -73,6 +73,8 @@ public sealed class HidDevice : IDisposable
 
     public bool SetFeature(byte[] b) => h != null && HidD_SetFeature(h, b, b.Length);
     public bool GetFeature(byte[] b) => h != null && HidD_GetFeature(h, b, b.Length);
+    // b[0] = report id; the device answers with its current input report of that id
+    public bool GetInputReport(byte[] b) => h != null && HidD_GetInputReport(h, b, b.Length);
 
     // Queues several feature reports at once (overlapped IOCTL_HID_SET_FEATURE) instead of
     // waiting for each round trip; the USB stack still delivers them in order.
@@ -171,6 +173,7 @@ public sealed class HidDevice : IDisposable
     [DllImport("hid.dll")] static extern bool HidD_GetProductString(SafeFileHandle h, byte[] b, int len);
     [DllImport("hid.dll")] static extern bool HidD_SetFeature(SafeFileHandle h, byte[] b, int len);
     [DllImport("hid.dll")] static extern bool HidD_GetFeature(SafeFileHandle h, byte[] b, int len);
+    [DllImport("hid.dll")] static extern bool HidD_GetInputReport(SafeFileHandle h, byte[] b, int len);
     [DllImport("setupapi.dll")] static extern IntPtr SetupDiGetClassDevs(ref Guid g, IntPtr e, IntPtr w, int flags);
     [DllImport("setupapi.dll")] static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr info, ref Guid g, uint i, ref SP_DEVICE_INTERFACE_DATA d);
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set, ref SP_DEVICE_INTERFACE_DATA d, IntPtr detail, int size, out int req, IntPtr info);
