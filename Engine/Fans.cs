@@ -306,10 +306,14 @@ public sealed class FanService : IDisposable
 
     // NVIDIA sensors go through NVAPI, like the GPU's RGB chip: one at a time, so a sensor read never lands in the
     // middle of an I2C colour write (overlapping NVAPI calls are a known source of stutter and failed writes)
-    static void Update(IHardware h)
+    public static void Update(IHardware h)
     {
         if (h.HardwareType == HardwareType.GpuNvidia) lock (Drivers.NvApi.IoLock) h.Update();
         else h.Update();
+        // LibreHardwareMonitor logs 24 h of every sensor by default (~0.5 MB each). Nothing here reads that log
+        // (SensorHistory keeps its own 5 minutes). Checked on each read because a sensor can turn up later.
+        foreach (var s in h.Sensors)
+            if (s.ValuesTimeWindow != TimeSpan.Zero) { s.ValuesTimeWindow = TimeSpan.Zero; s.ClearValues(); }
     }
 
     internal static IEnumerable<IHardware> All(IEnumerable<IHardware> hs)
