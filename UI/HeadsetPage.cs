@@ -102,7 +102,7 @@ sealed class HeadsetPage : DockPanel
         hs.Changed += () => { if (IsHandleCreated) BeginInvoke(ShowFound); };
         mouse.Changed += () => { if (IsHandleCreated) BeginInvoke(ShowFound); };
         HandleCreated += (_, _) => ShowFound();
-        VisibleChanged += (_, _) => { if (Visible) { hs.Refresh(); mouse.Refresh(); } };
+        VisibleChanged += (_, _) => { mouse.Watching = Visible; if (Visible) hs.Refresh(); };
     }
 
     void Fill()

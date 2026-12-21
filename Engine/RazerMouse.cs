@@ -44,6 +44,10 @@ public sealed class RazerMouse : IDisposable
 
     public void Refresh() { nextPoll = 0; wake.Set(); }
 
+    // the Wireless page is open: read every 2 s, so a DPI button press shows at once (the mouse doesn't announce it)
+    public volatile bool Watching;
+    int PollMs => Watching ? 2000 : State.Online ? 60000 : 15000;
+
     void Update(Action<MouseState> change)
     {
         var s = new MouseState { Found = State.Found, Online = State.Online, Name = State.Name, Battery = State.Battery, Charging = State.Charging, Dpi = State.Dpi, RatedHours = State.RatedHours, App = "Razer Synapse" };
@@ -99,14 +103,17 @@ public sealed class RazerMouse : IDisposable
 
     void Poll()
     {
-        nextPoll = Environment.TickCount64 + (State.Online ? 60000 : 15000);
+        nextPoll = Environment.TickCount64 + PollMs;
         var b = Ask(0x07, 0x80, 0x02);
         if (b == null) { if (State.Online) Update(s => s.Online = false); return; }
         int battery = (int)Math.Round(b[1] * 100 / 255.0);
         bool charging = Ask(0x07, 0x84, 0x02) is { } c && c[1] != 0;
         int dpi = State.Dpi;
         if (Ask(0x04, 0x85, 0x07, 0x01) is { } d && (d[1] << 8 | d[2]) > 0) dpi = d[1] << 8 | d[2];
-        Update(s => { s.Online = true; s.Battery = battery; s.Charging = charging || model.Pid is 0x00C0 or 0x00DE; s.Dpi = dpi; });
+        charging |= model.Pid is 0x00C0 or 0x00DE;
+        var st = State;
+        if (st.Online && st.Battery == battery && st.Charging == charging && st.Dpi == dpi) return;   // nothing new: no repaint
+        Update(s => { s.Online = true; s.Battery = battery; s.Charging = charging; s.Dpi = dpi; });
     }
 
     // sends one command and returns its argument bytes, or null when the mouse didn't answer it (asleep, busy)
@@ -167,5 +174,6 @@ public sealed class Mice : IDisposable
     }
 
     public void Refresh() { logi.Refresh(); razer.Refresh(); }
+    public bool Watching { set { logi.Watching = value; razer.Watching = value; if (value) Refresh(); } }
     public void Dispose() { logi.Dispose(); razer.Dispose(); }
 }

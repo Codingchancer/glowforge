@@ -45,6 +45,10 @@ public sealed class LogiMouse : IDisposable
 
     public void Refresh() { nextPoll = 0; wake.Set(); }
 
+    // the Wireless page is open: read every 2 s, so a DPI button press shows at once (the mouse doesn't announce it)
+    public volatile bool Watching;
+    int PollMs => Watching ? 2000 : State.Online ? 60000 : 15000;
+
     void Update(Action<MouseState> change)
     {
         var s = new MouseState { Found = State.Found, Online = State.Online, Name = State.Name, Battery = State.Battery, Charging = State.Charging, Dpi = State.Dpi, RatedHours = State.RatedHours, App = State.App };
@@ -115,13 +119,16 @@ public sealed class LogiMouse : IDisposable
 
     void Poll()
     {
-        nextPoll = Environment.TickCount64 + (State.Online ? 60000 : 15000);
+        nextPoll = Environment.TickCount64 + PollMs;
         if (di == 0 && !Find()) { if (State.Online) Update(s => s.Online = false); return; }
         var b = Ask(di, fBattery, 0x10);
         if (b == null) { di = 0; if (State.Online) Update(s => s.Online = false); return; }
         int dpi = State.Dpi;
         if (fDpi != 0 && Ask(di, fDpi, 0x50, 0) is { } d) dpi = d[5] << 8 | d[6];
-        Update(s => { s.Online = true; s.Battery = Math.Min(100, (int)b[4]); s.Charging = b[6] is 1 or 2 or 3; s.Dpi = dpi; });
+        int bat = Math.Min(100, (int)b[4]); bool chg = b[6] is 1 or 2 or 3;
+        var st = State;
+        if (st.Online && st.Battery == bat && st.Charging == chg && st.Dpi == dpi) return;   // nothing new: no repaint
+        Update(s => { s.Online = true; s.Battery = bat; s.Charging = chg; s.Dpi = dpi; });
     }
 
     // what the mouse and receiver announce on their own: battery steps, the mouse waking or sleeping
