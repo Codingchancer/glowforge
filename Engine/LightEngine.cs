@@ -91,7 +91,7 @@ public sealed class LightEngine : IDisposable
                     s = new SizeF(18, 18);
                 if (x + s.Width > CW - 2) { x = 4; y += rowH + 8; rowH = 0; }
                 l = new DeviceLayout { X = x, Y = Math.Min(y, CH - s.Height), W = s.Width, H = s.Height };
-                if (s.Width == s.Height && d.LedCount > 4 && d.Zones.All(z => z.Matrix == null)) l.Shape = "Ring";
+                if (s.Width == s.Height && d.LedCount > 4 && d.CustomPos == null && d.Zones.All(z => z.Matrix == null)) l.Shape = "Ring";
                 Config.Layouts[d.Key] = l;
                 x += s.Width + 4;
                 rowH = Math.Max(rowH, s.Height);
@@ -128,7 +128,8 @@ public sealed class LightEngine : IDisposable
         var list = new List<RgbDevice>();
         var names = new List<string>();
         foreach (var drv in new Drivers.IRgbDriver[]
-                 { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesDriver() })
+                 { new Drivers.GigabyteFusion2Driver(), new Drivers.CorsairK70Driver(), new Drivers.GigabyteGpuDriver(), new Drivers.LampArrayDriver(), new Drivers.WledDriver(), new Drivers.E131Driver(), new Drivers.HueDriver(), new Drivers.ChromaDriver(), new Drivers.SteelSeriesDriver(),
+                   new Drivers.GoveeDriver(), new Drivers.LifxDriver(), new Drivers.NanoleafDriver() })
         {
             try
             {
