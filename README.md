@@ -9,7 +9,7 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 **Lighting**
 - 20 effects: Solid Color, Rainbow Wave, Spiral Rainbow, Gradient, Breathing, Color Cycle, Plasma, Aurora, Fire, Digital Rain, Twinkle Stars, Sweep, Audio Spectrum, Audio Pulse, Music Rainbow, Screen Ambience, Key Ripple, Key Glow, System Monitor and Game Events.
 - Layers: stack effects and limit each one to a zone.
-- A canvas where you place each device where it really sits in the case.
+- A canvas where you place each device where it really sits in the case, with snapping, zoom (Ctrl+wheel) and undo/redo.
 - Profiles that switch on their own when a game or app starts.
 - Screen Ambience mirrors any monitor onto your LEDs.
 - Game Events reacts to health, flashbangs, kills and the bomb timer in CS2, Dota 2 and League of Legends.
@@ -34,6 +34,8 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 | Gigabyte RTX 4070 SUPER (Gaming OC, Aero OC, Eagle OC) | Built-in, over NVIDIA's NVAPI I2C |
 | Windows Dynamic Lighting (LampArray) devices | Built-in |
 | WLED / E1.31 controllers | Network |
+| Philips Hue colour lights | Bridge's local API (Settings › Philips Hue, press the link button once) |
+| Razer devices | Razer Chroma SDK (needs Razer Synapse; Settings › Razer Chroma devices) |
 | Anything OpenRGB supports | Optional, through OpenRGB's SDK server |
 | Fan headers on most boards | LibreHardwareMonitor + PawnIO |
 

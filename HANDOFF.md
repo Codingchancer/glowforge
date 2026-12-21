@@ -281,6 +281,11 @@ Hotkeys: Ctrl+Alt+P next profile, Ctrl+Alt+L pause, Ctrl+Alt+PgUp/PgDn brightnes
 
 ---
 
+**21 Dec 2026 additions (not tried on real hardware where noted):**
+- Canvas: snapping with guides (Alt = off), Ctrl+Y redo, Ctrl+wheel zoom to 400%, middle-drag pan (`b2ca25d`).
+- Installer: `tools\publish.ps1 -Setup` makes a single-file self-installing exe (`UI/Installer.cs`, `0f77f17`). Tested in a sandbox with `GLOWFORGE_INSTALL_DIR`; the elevated PawnIO + startup-task step was not run.
+- Philips Hue (`Drivers/Hue.cs`, REST v1, ~10 commands/s) and Razer Chroma (`Drivers/Chroma.cs`, Chroma SDK REST on port 54235): tested only against fake servers; no Hue bridge or Razer device here.
+
 ## 7. Open problems and known gaps
 
 1. **The GPU RGB chip isn't answering.** After several force-kills, NVAPI returned -1 on every read and write. A full shutdown with the power off for ~10 s should reset it. Checked on 20 Dec 2026: still -1 on every port, but the PC hadn't been powered off since 19 Dec. Run `--probe --gpu-scan` and confirm before you touch `GigabyteGpu.cs`. 21 Dec: it answered after a normal cold boot, then dropped during the day. GlowForge now logs scans to `devices.log` and retries a missing GPU every 30 s (handshake only), rescanning when it answers.

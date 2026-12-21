@@ -505,6 +505,23 @@ sealed class MainForm : Form, IApiHost
             MarkDirty();
             eng.Reconnect();
         };
+        var hue = new ToolStripMenuItem("Philips Hue…");
+        hue.Click += (_, _) => SetUpHue();
+        var chroma = new ToolStripMenuItem("Razer Chroma devices");
+        foreach (var k in Drivers.ChromaDriver.Kinds)
+        {
+            var item = new ToolStripMenuItem(k.Name) { CheckOnClick = true, Checked = cfg.Chroma.Contains(k.Kind) };
+            item.Click += (_, _) =>
+            {
+                cfg.Chroma.Remove(k.Kind);
+                if (item.Checked) cfg.Chroma.Add(k.Kind);
+                MarkDirty();
+                eng.Reconnect();
+            };
+            chroma.DropDownItems.Add(item);
+        }
+        chroma.DropDownItems.Add(new ToolStripSeparator());
+        chroma.DropDownItems.Add(new ToolStripMenuItem("Needs Razer Synapse. Tick the kinds you own.") { Enabled = false });
         var e131 = new ToolStripMenuItem("E1.31 (sACN) devices…");
         e131.Click += (_, _) =>
         {
@@ -567,7 +584,7 @@ sealed class MainForm : Form, IApiHost
         };
         m.Opening += (_, _) => { apiItem.Checked = cfg.ApiEnabled; apiCopy.Visible = cfg.ApiEnabled && api != null; };
         var keys = new ToolStripMenuItem("Hotkeys: Ctrl+Alt+P next profile · Ctrl+Alt+L pause · Ctrl+Alt+PgUp/PgDn brightness") { Enabled = false };
-        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, e131, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
+        m.Items.AddRange(new ToolStripItem[] { fps, startup, minimized, new ToolStripSeparator(), reconnect, argb, wled, e131, hue, chroma, test, useOrgb, address, restore, folder, new ToolStripSeparator(), cs2, share, apiItem, apiCopy, new ToolStripSeparator(), keys });
         m.Opening += (_, _) => { startup.Checked = Startup.IsOn; minimized.Checked = cfg.StartMinimized; };
         return m;
     }
@@ -1274,6 +1291,40 @@ sealed class MainForm : Form, IApiHost
         }
         Shutdown();
         base.OnFormClosing(e);
+    }
+
+    // Settings › Philips Hue: find the bridge, press its link button, pair; or forget a paired bridge.
+    async void SetUpHue()
+    {
+        if (cfg.HueBridge.Length > 0 && cfg.HueUser.Length > 0)
+        {
+            if (!Dialog.Confirm(this, "Philips Hue", $"GlowForge is paired with the Hue bridge at {cfg.HueBridge}. Forget it? Its lights stop following GlowForge.", "Forget")) return;
+            cfg.HueBridge = cfg.HueUser = "";
+            MarkDirty();
+            eng.Reconnect();
+            return;
+        }
+        player.Status = "  Looking for a Hue bridge…";
+        var found = await Drivers.HueDriver.FindBridges();
+        player.Status = "";
+        var ip = Dialog.Ask(this, "Philips Hue", found.FirstOrDefault() ?? "", "Next",
+            found.Count > 0 ? "Found a Hue bridge at this address. Change it if you have more than one."
+                            : "No Hue bridge was found automatically. Type its IP address (the Hue app shows it under Settings › My Hue system).");
+        if (ip == null) return;
+        if (!Dialog.Okay(this, "Pair with Hue", "Press the round link button on top of the Hue bridge, then click Pair.", "Pair")) return;
+        player.Status = "  Pairing with the Hue bridge…";
+        var (user, err) = await Drivers.HueDriver.Pair(ip, 30);
+        player.Status = "";
+        if (user == null)
+        {
+            Dialog.Okay(this, "Philips Hue", $"Pairing didn't work ({err}). Press the link button and try again within 30 seconds.", "OK");
+            return;
+        }
+        cfg.HueBridge = ip;
+        cfg.HueUser = user;
+        MarkDirty();
+        eng.Reconnect();
+        player.Status = "  Paired with Hue: its colour lights appear under Devices";
     }
 
     void ExitApp()

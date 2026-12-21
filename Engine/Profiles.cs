@@ -113,6 +113,8 @@ public sealed class AppConfig
     public bool StartMinimized;
     public List<string> E131 = new();                     // E1.31 receivers: "host:start universe:LED count"
     public List<string> Wled = new();                     // WLED controllers, by IP address or host name
+    public string HueBridge = "", HueUser = "";           // paired Philips Hue bridge (Settings › Philips Hue)
+    public List<string> Chroma = new();                   // Razer Chroma device kinds the user owns (keyboard, mouse…)
     public bool OrgbServer;                               // share devices with OpenRGB-protocol apps (Settings)
     public int OrgbServerPort = Engine.OrgbServer.DefaultPort;
     public bool ApiEnabled;                               // local HTTP API (Settings), off by default
