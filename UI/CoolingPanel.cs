@@ -127,7 +127,12 @@ sealed class CoolingPanel : DockPanel
         var side = new DockPanel { Dock = DockStyle.Right, Width = 340, Padding = new Padding(12, 10, 0, 6), BackColor = Theme.Bg };
         var card = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(14, 10, 14, 12) };
         var buttons = buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, WrapContents = false, BackColor = Theme.Panel, Padding = new Padding(0, 6, 0, 0) };
-        var add = new FlatBtn("New curve", AddCurve, BtnKind.Primary, "\uE710");
+        var add = new FlatBtn("New curve", AddCurve, glyph: "\uE710");
+        // switching profiles: one click puts every fan GlowForge controls on the selected curve
+        useAll = new FlatBtn("Use for all fans", UseForAll, BtnKind.Primary, "\uE9CA") { Enabled = false };
+        useAll.Margin = new Padding(0, 6, 0, 0);
+        var useRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, WrapContents = false, BackColor = Theme.Panel };
+        useRow.Controls.Add(useAll);
         var edit = new FlatBtn("Edit", EditSelected);
         var copy = new FlatBtn("Copy", CopySelected);
         var del = new FlatBtn("Delete", DeleteSelected, BtnKind.Danger);
@@ -135,10 +140,11 @@ sealed class CoolingPanel : DockPanel
         buttons.Controls.AddRange(new Control[] { add, edit, copy, del });
         var listScroll = new ScrollPanel(curveList) { Dock = DockStyle.Fill };
         curveList.Activated += EditSelected;
-        curveList.Selected += () => { foreach (var b in buttonRow.Controls.OfType<FlatBtn>().Skip(1)) b.Enabled = curveList.SelectedIndex >= 0; };
+        curveList.Selected += () => { foreach (var b in buttonRow.Controls.OfType<FlatBtn>().Skip(1)) b.Enabled = curveList.SelectedIndex >= 0; EnableUseAll(); };
         curveList.RightClicked += _ =>
         {
             var m = Theme.Menu();
+            if (fans.Headers.Length > 0) m.Items.Add("Use for all fans", null, (_, _) => UseForAll());
             m.Items.Add("Edit…", null, (_, _) => EditSelected());
             m.Items.Add("Copy", null, (_, _) => CopySelected());
             m.Items.Add(new ToolStripSeparator());
@@ -146,11 +152,38 @@ sealed class CoolingPanel : DockPanel
             m.Show(Cursor.Position);
         };
         card.Controls.Add(listScroll);
+        card.Controls.Add(useRow);
         card.Controls.Add(buttons);
         card.Controls.Add(new Label { Text = "Several fans can use one curve. Mix curves to follow whichever of CPU or GPU needs more air.", Dock = DockStyle.Top, Height = 38, Tag = "dim" });
         card.Controls.Add(new Label { Text = "Shared curves", Font = Theme.Big, Dock = DockStyle.Top, Height = 26 });
         side.Controls.Add(card);
         return side;
+    }
+
+    FlatBtn useAll;
+
+    void EnableUseAll()
+    {
+        useAll.Enabled = curveList.SelectedIndex >= 0 && fans.Headers.Length > 0;
+        Theme.Tips.SetToolTip(useAll, fans.Headers.Length == 0 ? "Needs GlowForge running as administrator." : "Puts every fan GlowForge controls on this curve.");
+    }
+
+    // every fan GlowForge controls (not on BIOS) goes onto the selected curve; with none controlled yet, every
+    // header that has a fan on it
+    void UseForAll()
+    {
+        var curve = Selected();
+        if (curve == null || fans.Headers.Length == 0) return;
+        lock (cfg)
+        {
+            var heads = fans.Headers.Where(h => SettingFor(h.Id).Mode != "BIOS").ToList();
+            if (heads.Count == 0) heads = fans.Headers.Where(h => SettingFor(h.Id).Cal?.NoFan != true).ToList();
+            foreach (var h in heads) { var s = SettingFor(h.Id); s.Mode = "Shared"; s.CurveId = curve.Id; }
+        }
+        fans.Nudge();
+        Changed?.Invoke();
+        ReloadCards();
+        RefreshCurves(curve.Id);
     }
 
     internal Dictionary<string, FanSetting> FanSettings() { lock (cfg) return new(cfg.Fans); }
