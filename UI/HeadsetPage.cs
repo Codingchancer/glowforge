@@ -1,4 +1,4 @@
-#pragma warning disable WFO1000
+﻿#pragma warning disable WFO1000
 using System.Drawing.Drawing2D;
 using GlowForge.Engine;
 
@@ -12,9 +12,10 @@ sealed class HeadsetPage : DockPanel
 
     readonly Headset hs;
     readonly LogiMouse mouse;
-    readonly BatteryGauge mouseGauge = new() { Dock = DockStyle.Top, Height = 128, AccessibleName = "Mouse battery" };
+    readonly BatteryGauge mouseGauge = new() { Dock = DockStyle.Top, Height = 132, AccessibleName = "Mouse battery", Glyph = "\uE962" };
+    readonly Label dpiLine = new() { Dock = DockStyle.Top, Height = 34, TextAlign = ContentAlignment.MiddleLeft, Font = Theme.Big };
     readonly AppConfig cfg;
-    readonly BatteryGauge gauge = new() { Dock = DockStyle.Top, Height = 128, AccessibleName = "Headset battery" };
+    readonly BatteryGauge gauge = new() { Dock = DockStyle.Top, Height = 132, AccessibleName = "Headset battery", Glyph = "\uE7F6" };
     readonly Slider sidetone = new() { Dock = DockStyle.Top, Caption = "Hear your own voice (sidetone)", Minimum = 0, Maximum = 100 };
     readonly Picker autoOff = new("Turn off when idle for") { Width = 200 };
     readonly Check lowWarn = new("Warn me when the headset or mouse battery drops to 15%") { Dock = DockStyle.Top, Height = 30 };
@@ -46,39 +47,43 @@ sealed class HeadsetPage : DockPanel
         lowWarn.Checked = cfg.HeadsetLowWarn;
         lowWarn.CheckedChanged += (_, _) => { cfg.HeadsetLowWarn = lowWarn.Checked; Changed?.Invoke(); };
 
-        var column = new DockPanel { Dock = DockStyle.Left, Width = 900, BackColor = Theme.Bg };
+        // one card per device, the same size side by side: battery on top, that device's settings below a line
+        var row = new DockPanel { Dock = DockStyle.Top, Height = 336, BackColor = Theme.Bg };
+        var hsCard = new RoundPanel { Dock = DockStyle.Left, Padding = new Padding(20, 16, 20, 16) };
+        var msCard = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 16) };
+        row.Resize += (_, _) => hsCard.Width = Math.Max(300, (Math.Min(row.Width, 980) - 14) / 2);
+        row.Controls.Add(msCard);
+        row.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 14, BackColor = Theme.Bg });
+        row.Controls.Add(hsCard);
+        // keep the pair from stretching on very wide windows
+        var wrap = new DockPanel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
+        wrap.Resize += (_, _) => row.Width = Math.Min(wrap.Width, 980);
+        row.Dock = DockStyle.None;
+        row.Location = Point.Empty;
+        wrap.Controls.Add(lowWarn);
+        lowWarn.Dock = DockStyle.None;
+        lowWarn.Width = 420;
+        wrap.Resize += (_, _) => lowWarn.Location = new Point(2, row.Bottom + 12);
+        wrap.Controls.Add(row);
 
-        // the two batteries share a row
-        var batteryRow = new DockPanel { Dock = DockStyle.Top, Height = 156, BackColor = Theme.Bg };
-        var batteryCard = new RoundPanel { Dock = DockStyle.Left, Width = 444, Padding = new Padding(18, 14, 18, 14) };
-        batteryCard.Controls.Add(gauge);
-        var mouseCard = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(18, 14, 18, 14) };
-        mouseCard.Controls.Add(mouseGauge);
-        batteryRow.Controls.Add(mouseCard);
-        batteryRow.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 12, BackColor = Theme.Bg });
-        batteryRow.Controls.Add(batteryCard);
-
-        var setCard = new RoundPanel { Dock = DockStyle.Left, Width = 444, Height = 214, Padding = new Padding(18, 12, 18, 12) };
         var offRow = new HRow { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Panel, Padding = new Padding(0, 6, 0, 6) };
         var offLabel = new Label { Text = "Turn off when idle for", AutoSize = false, Margin = Padding.Empty, Width = 170, Height = 28, TextAlign = ContentAlignment.MiddleLeft };
         offRow.Controls.Add(offLabel);
         offRow.Controls.Add(autoOff);
-        setCard.Controls.Add(lowWarn);
-        setCard.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6, BackColor = Theme.Panel });
-        setCard.Controls.Add(offRow);
-        setCard.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10, BackColor = Theme.Panel });
-        setCard.Controls.Add(sidetone);
-        setCard.Controls.Add(new Label { Text = "Saved in the headset, so they stay when GlowForge is closed.", Dock = DockStyle.Top, Height = 30, Tag = "dim" });
-        setCard.Controls.Add(new Label { Text = "Headset settings", Font = Theme.Big, Dock = DockStyle.Top, Height = 26 });
+        hsCard.Controls.Add(new Label { Text = "Saved in the headset, so they stay when GlowForge is closed.", Dock = DockStyle.Top, Height = 26, Tag = "dim" });
+        hsCard.Controls.Add(offRow);
+        hsCard.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Theme.Panel });
+        hsCard.Controls.Add(sidetone);
+        hsCard.Controls.Add(Divider());
+        hsCard.Controls.Add(gauge);
         settings.AddRange(new Control[] { sidetone, autoOff, offLabel });
 
-        var setRow = new DockPanel { Dock = DockStyle.Top, Height = 214, BackColor = Theme.Bg };
-        setRow.Controls.Add(new Label { Text = "The mouse keeps its DPI steps and buttons in its own memory, set from G HUB. GlowForge shows them and leaves them alone.", Dock = DockStyle.Fill, Tag = "dim", Padding = new Padding(16, 4, 0, 0) });
-        setRow.Controls.Add(setCard);
-        column.Controls.Add(setRow);
-        column.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 12, BackColor = Theme.Bg });
-        column.Controls.Add(batteryRow);
-        Controls.Add(column);
+        msCard.Controls.Add(new Label { Text = "DPI steps and buttons live in the mouse's own memory and are set in G HUB. GlowForge leaves them alone.", Dock = DockStyle.Top, Height = 44, Tag = "dim" });
+        msCard.Controls.Add(dpiLine);
+        msCard.Controls.Add(Divider());
+        msCard.Controls.Add(mouseGauge);
+
+        Controls.Add(wrap);
         Controls.Add(new Label { Text = "Headset and mouse", Font = Theme.Title, Dock = DockStyle.Top, Height = 40 });
         Theme.Apply(this);
 
@@ -113,22 +118,32 @@ sealed class HeadsetPage : DockPanel
     void FillMouse()
     {
         var m = mouse.State;
-        string dpi = m.Dpi > 0 ? $". {m.Dpi} DPI" : "";
         mouseGauge.Show(m.Name, m.Online, m.Battery, m.Charging,
             !m.Found ? "No LIGHTSPEED mouse receiver found. Plug it in and the mouse shows up here."
             : !m.Online ? "The mouse is asleep or off. Move it and it shows up here."
-            : Left(LogiMouse.HoursLeft(m.Battery), m.Charging) + dpi);
+            : Left(LogiMouse.HoursLeft(m.Battery), m.Charging));
+        dpiLine.Text = m.Online && m.Dpi > 0 ? $"{m.Dpi} DPI" : "DPI: –";
+        dpiLine.ForeColor = m.Online ? Theme.Text : Theme.Off;
+    }
+
+    static Control Divider()
+    {
+        var d = new Panel { Dock = DockStyle.Top, Height = 25, BackColor = Theme.Panel };
+        d.Paint += (_, e) => { using var p = new Pen(Theme.Line); e.Graphics.DrawLine(p, 0, 12, d.Width, 12); };
+        return d;
     }
 
     static string Left(int hours, bool charging) => charging ? "Charging" : hours >= 1 ? $"About {hours} hours left" : "Less than an hour left";
 }
 
-// Battery: name and state on top, the level as a big number and a capsule bar.
+// A device's battery: icon, name and a status tag on the first line; the level as a big number with the time
+// left beside it; a slim bar under both. Off or missing: the reason in place of the number.
 sealed class BatteryGauge : Control
 {
     string title = "", status = "";
     bool online, charging;
     int battery = -1;
+    public string Glyph = "\uE7F6";
 
     public BatteryGauge()
     {
@@ -143,7 +158,8 @@ sealed class BatteryGauge : Control
         Invalidate();
     }
 
-    static Color LevelColor(int b) => b <= 15 ? Theme.Rose : b <= 30 ? Color.FromArgb(0xF2, 0xC0, 0x6B) : Theme.AccentHi;
+    static readonly Color Amber = Color.FromArgb(0xF2, 0xC0, 0x6B);
+    static Color LevelColor(int b) => b <= 15 ? Theme.Rose : b <= 30 ? Amber : Theme.AccentHi;
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -151,34 +167,43 @@ sealed class BatteryGauge : Control
         g.Clear(Theme.Panel);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         bool on = online && battery >= 0;
-        TextRenderer.DrawText(g, title, Theme.Big, new Rectangle(0, 0, Width, 24), Theme.Text, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, status, Theme.Body, new Rectangle(0, 26, Width, 40), on ? Theme.Dim : Theme.Text, TextFormatFlags.NoPadding | TextFormatFlags.WordBreak);
+        const TextFormatFlags L = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
 
-        using var big = new Font(Theme.Title.FontFamily, 30f, FontStyle.Bold);
-        string pct = on ? battery + "%" : "–";
-        var sz = TextRenderer.MeasureText(g, pct, big, Size.Empty, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, pct, big, new Point(0, Height - sz.Height - 2), on ? Theme.Text : Theme.Off, TextFormatFlags.NoPadding);
-
-        // capsule bar with a small battery tip
-        int x = sz.Width + 18, h = 26, y = Height - h - 12, w = Math.Max(60, Width - x - 10);
-        var body = new RectangleF(x + 0.5f, y + 0.5f, w - 1, h - 1);
-        using (var path = Theme.Round(body, h / 2f))
+        // icon in a soft circle, name, status tag on the right
+        using (var circle = new SolidBrush(on ? Theme.Hover : Theme.Input)) g.FillEllipse(circle, 0, 0, 36, 36);
+        TextRenderer.DrawText(g, Glyph, Theme.IconSmall, new Rectangle(0, 0, 36, 36), on ? Theme.Text : Theme.Off, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        string tag = !on ? "Off" : charging ? "Charging" : "Connected";
+        var tagSize = TextRenderer.MeasureText(g, tag, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
+        var tagRect = new Rectangle(Width - tagSize.Width - 20, 7, tagSize.Width + 18, 22);
+        using (var path = Theme.Round(new RectangleF(tagRect.X + 0.5f, tagRect.Y + 0.5f, tagRect.Width - 1, tagRect.Height - 1), 11))
         {
-            using var back = new SolidBrush(Theme.Input);
-            g.FillPath(back, path);
-            if (on && battery > 0)
-            {
-                var clip = g.Clip;
-                g.SetClip(path);
-                using var fill = new SolidBrush(LevelColor(battery));
-                g.FillRectangle(fill, body.X, body.Y, body.Width * battery / 100f, body.Height);
-                g.Clip = clip;
-            }
-            using var edge = new Pen(Theme.Edge);
-            g.DrawPath(edge, path);
+            using var b = new SolidBrush(on ? Color.FromArgb(0x24, 0x3B, 0x3A) : Theme.Input);
+            g.FillPath(b, path);
         }
-        using (var tip = new SolidBrush(Theme.Edge)) g.FillRectangle(tip, x + w + 2, y + h / 2 - 5, 4, 10);
-        if (on && charging)
-            TextRenderer.DrawText(g, "\uE945", Theme.IconSmall, new Rectangle(x, y, w, h), Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, tag, Theme.Small, tagRect, on ? Color.FromArgb(0x8F, 0xE3, 0xC0) : Theme.Off, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, title, Theme.Big, new Rectangle(48, 0, tagRect.X - 56, 36), Theme.Text, L);
+
+        if (!on)
+        {
+            TextRenderer.DrawText(g, status, Theme.Body, new Rectangle(0, 56, Width, 60), Theme.Dim, TextFormatFlags.NoPadding | TextFormatFlags.WordBreak);
+            return;
+        }
+
+        // big level, time left beside it on the same baseline
+        using var big = new Font(Theme.Title.FontFamily, 28f, FontStyle.Bold);
+        string pct = battery + "%";
+        var sz = TextRenderer.MeasureText(g, pct, big, Size.Empty, TextFormatFlags.NoPadding);
+        int top = 50;
+        TextRenderer.DrawText(g, pct, big, new Point(-2, top), Theme.Text, TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, status, Theme.Body, new Rectangle(sz.Width + 12, top, Width - sz.Width - 12, sz.Height - 6), Theme.Dim, TextFormatFlags.NoPadding | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis);
+
+        // slim bar
+        float y = top + sz.Height + 10, h = 8;
+        var track = new RectangleF(0.5f, y, Width - 1.5f, h);
+        using (var tp = Theme.Round(track, h / 2))
+        using (var back = new SolidBrush(Theme.Input)) g.FillPath(back, tp);
+        float fw = Math.Max(h, track.Width * battery / 100f);
+        using (var fp = Theme.Round(new RectangleF(track.X, y, fw, h), h / 2))
+        using (var fill = new SolidBrush(LevelColor(battery))) g.FillPath(fill, fp);
     }
 }
