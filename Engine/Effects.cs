@@ -618,6 +618,11 @@ sealed class ScreenFx : Effect
         // green and blue LEDs look brighter than red at the same value (fans, the K70): tone them down a little, so
         // a deep red on screen doesn't come out pink, and white isn't bluish (LED strip white balance ~255,190,215)
         float r = Linear(col.R), g = Linear(col.G) * 0.75f, b = Linear(col.B) * 0.85f, m = MathF.Max(r, MathF.Max(g, b));
+        // a clearly colored pixel's leftover white (its smallest channel) is what turns a dark red pink on LEDs:
+        // take it out for vivid colors; greys, whites and pastels (low saturation) keep it
+        float mn = MathF.Min(r, MathF.Min(g, b)), sat = 1 - mn / m;
+        float t = Math.Clamp((sat - 0.5f) / 0.3f, 0, 1), w = mn * t * t * (3 - 2 * t);
+        r -= w; g -= w; b -= w; m -= w;
         return new Rgba(r / m * v, g / m * v, b / m * v);
     }
 
