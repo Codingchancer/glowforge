@@ -47,6 +47,8 @@ sealed class MainForm : Form, IApiHost
     readonly CoolingPanel cooling;
     readonly MonitoringPage monitoring;
     readonly Headset headset = new();
+    readonly LogiMouse mouse = new();
+    bool mouseWarned;
     readonly HeadsetPage headsetPage;
     bool headsetWarned;
     readonly AutomationPage automation;
@@ -97,9 +99,10 @@ sealed class MainForm : Form, IApiHost
         cooling = new CoolingPanel(fans, cfg) { Dock = DockStyle.Fill, Visible = false };
         monitoring = new MonitoringPage(fans, cfg) { Dock = DockStyle.Fill, Visible = false, CoolingVisible = () => cooling.Visible };
         monitoring.Changed += MarkDirty;
-        headsetPage = new HeadsetPage(headset, cfg) { Dock = DockStyle.Fill, Visible = false };
+        headsetPage = new HeadsetPage(headset, mouse, cfg) { Dock = DockStyle.Fill, Visible = false };
         headsetPage.Changed += MarkDirty;
         headset.Changed += () => { if (IsHandleCreated) BeginInvoke(HeadsetWarn); };
+        mouse.Changed += () => { if (IsHandleCreated) BeginInvoke(MouseWarn); };
         cooling.MonitoringVisible = () => monitoring.Visible;
         automation = new AutomationPage(cfg, cooling.SensorName, () => fans.Temps) { Dock = DockStyle.Fill, Visible = false };
         automation.Changed += MarkDirty;
@@ -408,7 +411,7 @@ sealed class MainForm : Form, IApiHost
         var settings = new NavButton("\uE713", "Settings") { Dock = DockStyle.Bottom };
         var menu = BuildSettingsMenu();
         settings.Click += (_, _) => menu.Show(settings, new Point(settings.Width, 0));
-        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Automation, "\uE945", "Automation", automation), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling), (Page.Monitoring, "\uE9D9", "Monitoring", monitoring), (Page.Headset, "\uE7F6", "Headset", headsetPage) };
+        var order = new[] { (Page.Lighting, "\uEA80", "Lighting", lightingPage), (Page.Effects, "\uE790", "Effects", effectsPage), (Page.Devices, "\uE772", "Devices", devicesPage), (Page.Automation, "\uE945", "Automation", automation), (Page.Cooling, "\uE9CA", "Cooling", (Control)cooling), (Page.Monitoring, "\uE9D9", "Monitoring", monitoring), (Page.Headset, "\uE7F6", "Wireless", headsetPage) };
         // docked to the top: the last added is laid out first, so add bottom-up
         foreach (var (pg, glyph, name, view) in order.Reverse())
         {
@@ -1415,6 +1418,16 @@ sealed class MainForm : Form, IApiHost
         tray.ShowBalloonTip(8000, "Headset battery low", $"{s.Name} is at {s.Battery}%. About {Headset.HoursLeft(s.Battery)} hours left: plug it in soon.", ToolTipIcon.Warning);
     }
 
+    void MouseWarn()
+    {
+        var s = mouse.State;
+        if (!s.Online || s.Battery < 0) return;
+        if (s.Charging || s.Battery > 20) { mouseWarned = false; return; }
+        if (s.Battery > 15 || mouseWarned || !cfg.HeadsetLowWarn) return;
+        mouseWarned = true;
+        tray.ShowBalloonTip(8000, "Mouse battery low", $"{s.Name} is at {s.Battery}%. About {LogiMouse.HoursLeft(s.Battery)} hours left: plug it in soon.", ToolTipIcon.Warning);
+    }
+
     void Shutdown()
     {
         if (shutDown) return;
@@ -1425,6 +1438,7 @@ sealed class MainForm : Form, IApiHost
         SystemEvents.SessionEnding -= OnSessionEnding;
         fans.Dispose();
         headset.Dispose();
+        mouse.Dispose();
         frameTimer.Stop(); slowTimer.Stop();
         saveTimer.Stop();
         SaveNow();
