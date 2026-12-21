@@ -130,12 +130,17 @@ public sealed class GigabyteFusion2Driver : IRgbDriver
             queue.Add(apply);
             return true;
         }
+        // each packet writes 19 LEDs at its own offset, so only the packets whose LEDs changed are sent: the
+        // controller takes ~4 ms per packet, and a long chain (the LED counter drives 300) would otherwise send
+        // 16 packets for every change and hold up the board and the other header
+        uint[] before = prev != null && prev.Length == colors.Length ? prev : null;
         sent[d] = (uint[])colors.Clone();
         var o = order[part.Strip];
         int n = d.LedCount;
         for (int start = 0; start < n; start += 19)
         {
             int cnt = Math.Min(19, n - start);
+            if (before != null && before.AsSpan(start, cnt).SequenceEqual(colors.AsSpan(start, cnt))) continue;
             var p = Pkt();
             p[1] = part.Header;
             int boff = start * 3;
