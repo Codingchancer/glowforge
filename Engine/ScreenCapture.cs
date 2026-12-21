@@ -58,9 +58,9 @@ sealed class DuplicationCapture : IDisposable
 
     void Setup(int w, int h)
     {
-        // smallest mip that is still at least 96 px wide; everything below is averaged by the GPU
+        // smallest mip that is still at least 192 px wide (240x135 on 1080p, like Hyperion's 1/8 size); everything below is averaged by the GPU
         int levels = 1;
-        while ((w >> levels) >= 96 && levels < 12) levels++;
+        while ((w >> levels) >= 192 && levels < 12) levels++;
         level = levels - 1;
         lw = Math.Max(1, w >> level);
         lh = Math.Max(1, h >> level);
