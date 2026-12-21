@@ -47,7 +47,7 @@ sealed class MainForm : Form, IApiHost
     readonly CoolingPanel cooling;
     readonly MonitoringPage monitoring;
     readonly Headset headset = new();
-    readonly LogiMouse mouse = new();
+    readonly Mice mouse = new();
     bool mouseWarned;
     readonly HeadsetPage headsetPage;
     bool headsetWarned;
@@ -1206,12 +1206,13 @@ sealed class MainForm : Form, IApiHost
 
     long nextUpdateCheck = Environment.TickCount64 + 60_000;   // a minute after start, then every 6 hours
     Updater.Release pendingUpdate;                             // newer release waiting (Auto: for the game to end; Ask: for a yes)
-    bool updating, askedForUpdate;
+    bool updating, askedForUpdate, asking;   // asking: the "Install GlowForge …?" dialog is open
     string declinedTag;                                        // answered "no" to this release: not installed by itself this session
 
     void UpdateTick()
     {
-        if (updating) return;
+        // the timer keeps ticking while a dialog is open: nothing may install behind the user's back while they decide
+        if (updating || asking) return;
         if (pendingUpdate != null && cfg.Updates == "Auto" && !GameMode.Active) { InstallUpdate(pendingUpdate, false); return; }
         if (Environment.TickCount64 < nextUpdateCheck || cfg.Updates == "Off" || !Updater.CanUpdate) return;
         nextUpdateCheck = Environment.TickCount64 + 6 * 3600_000L;
@@ -1260,14 +1261,22 @@ sealed class MainForm : Form, IApiHost
 
     async void InstallUpdate(Updater.Release r, bool ask)
     {
-        if (updating) return;
-        if (ask && !Dialog.Confirm(this, "Update GlowForge", $"Install GlowForge {r.Version}? It closes for a few seconds (fans go back to the BIOS meanwhile) and starts again on the new version. Your settings stay.", "Install"))
+        if (updating || asking) return;   // one install at a time, one question at a time
+        bool yes = true;
+        if (ask)
+        {
+            asking = true;
+            try { yes = Dialog.Confirm(this, "Update GlowForge", $"Install GlowForge {r.Version}? It closes for a few seconds (fans go back to the BIOS meanwhile) and starts again on the new version. Your settings stay.", "Install"); }
+            finally { asking = false; }
+        }
+        if (!yes)
         {
             // "no" holds: in Auto mode the next tick would otherwise install it anyway
             declinedTag = r.Tag;
             pendingUpdate = null;
             return;
         }
+        if (updating) return;
         updating = true;
         tray.ShowBalloonTip(5000, "GlowForge update", $"Downloading version {r.Version}…", ToolTipIcon.Info);
         try
@@ -1722,7 +1731,7 @@ sealed class MainForm : Form, IApiHost
         if (s.Charging || s.Battery > 20) { mouseWarned = false; return; }
         if (s.Battery > 15 || mouseWarned || !cfg.HeadsetLowWarn) return;
         mouseWarned = true;
-        tray.ShowBalloonTip(8000, "Mouse battery low", $"{s.Name} is at {s.Battery}%. About {LogiMouse.HoursLeft(s.Battery)} hours left: plug it in soon.", ToolTipIcon.Warning);
+        tray.ShowBalloonTip(8000, "Mouse battery low", $"{s.Name} is at {s.Battery}%. About {s.HoursLeft} hours left: plug it in soon.", ToolTipIcon.Warning);
     }
 
     void Shutdown()
