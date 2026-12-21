@@ -255,7 +255,7 @@ public sealed class ScreenInput : IDisposable
                 bool ok;
                 // grab outside the lock: AcquireNextFrame waits up to 30 ms on a still screen
                 try { ok = dupl.Grab(grabBuf, W, H); } catch { ok = false; }
-                if (ok) lock (l) Array.Copy(grabBuf, px, px.Length);
+                if (ok) lock (l) { Array.Copy(grabBuf, px, px.Length); frame++; }
                 if (ok) { Method = "Desktop Duplication"; Thread.Sleep(16); continue; }
                 dupl.Dispose(); dupl = null;
                 dupRetry = Environment.TickCount64 + 1000;
@@ -283,6 +283,7 @@ public sealed class ScreenInput : IDisposable
                         byte* p = (byte*)bits;
                         for (int i = 0; i < W * H; i++)
                             px[i] = new Rgba(p[i * 4 + 2] / 255f, p[i * 4 + 1] / 255f, p[i * 4] / 255f);
+                        frame++;
                     }
             }
             catch { }
@@ -293,6 +294,8 @@ public sealed class ScreenInput : IDisposable
         if (mdc != IntPtr.Zero) DeleteDC(mdc);
     }
 
+    long frame;   // counts captured frames: the engine renders at 60 FPS, the screen is grabbed at ~30
+
     public void Snapshot(ScreenState s)
     {
         if (s.Px.Length != px.Length) s.Px = new Rgba[px.Length];
@@ -300,6 +303,8 @@ public sealed class ScreenInput : IDisposable
         float r = 0, g = 0, b = 0;
         lock (l)
         {
+            if (s.Frame == frame && frame != 0) return;   // nothing new since the last snapshot
+            s.Frame = frame;
             Array.Copy(px, s.Px, px.Length);
             foreach (var p in px) { r += p.R; g += p.G; b += p.B; }
         }

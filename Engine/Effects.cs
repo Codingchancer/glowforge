@@ -14,6 +14,7 @@ public sealed class ScreenState
     public int W, H;
     public Rgba[] Px = Array.Empty<Rgba>();
     public Rgba Avg;
+    public long Frame;   // changes when a new screen frame was captured
 }
 
 public sealed class SensorState
@@ -590,7 +591,9 @@ sealed class ScreenFx : Effect
     readonly FloatParam sat, smooth, gain;
     readonly BoolParam match;
     readonly ChoiceParam monitor;
-    Rgba[] prev;
+    Rgba[] prev, graded = Array.Empty<Rgba>();
+    long gradedFrame = -1;
+    (float sat, float gain, bool match, int mode) gradedWith;
     readonly float[] binW = new float[Bins], binR = new float[Bins], binG = new float[Bins], binB = new float[Bins];
     const int Bins = 24;
     public ScreenFx()
@@ -666,24 +669,47 @@ sealed class ScreenFx : Effect
         var s = k.Screen;
         if (prev == null || prev.Length != c.Px.Length) prev = new Rgba[c.Px.Length];
         float keep = smooth.Value;
-        Rgba one = s.Px.Length == 0 || mode.Index == 0 ? Rgba.Black : mode.Index == 1 ? MainColor(s) : s.Avg;
+        bool mirror = mode.Index == 0 && s.Px.Length > 0;
+
+        // The color work (saturation, LED matching, brightness) runs once per captured screen pixel (64x36) and only
+        // when a new screen frame or a setting changed, not for every canvas pixel (160x100) on every frame.
+        var with = (sat.Value, gain.Value, match.Value, mode.Index);
+        if (s.Frame != gradedFrame || with != gradedWith || (mirror && graded.Length != s.Px.Length))
+        {
+            gradedFrame = s.Frame; gradedWith = with;
+            if (mirror)
+            {
+                if (graded.Length != s.Px.Length) graded = new Rgba[s.Px.Length];
+                for (int i = 0; i < graded.Length; i++) graded[i] = Grade(s.Px[i]);
+            }
+            else
+            {
+                if (graded.Length != 1) graded = new Rgba[1];
+                graded[0] = Grade(s.Px.Length == 0 ? Rgba.Black : mode.Index == 1 ? MainColor(s) : s.Avg);
+            }
+        }
+
         for (int y = 0; y < c.H; y++)
             for (int x = 0; x < c.W; x++)
             {
-                Rgba col = s.Px.Length == 0 || mode.Index != 0 ? one
-                    : Canvas.SampleArray(s.Px, s.W, s.H, (x + 0.5f) / c.W * s.W, (y + 0.5f) / c.H * s.H);
-                if (sat.Value != 1)
-                {
-                    col.ToHsv(out float h, out float sa, out float v);
-                    col = Rgba.Hsv(h, MathF.Min(1, sa * sat.Value), v);
-                }
-                if (match.Value) col = Match(col);
-                float g = gain.Value;
-                if (g != 1) col = new Rgba(MathF.Min(1, col.R * g), MathF.Min(1, col.G * g), MathF.Min(1, col.B * g));
+                Rgba col = mirror ? Canvas.SampleArray(graded, s.W, s.H, (x + 0.5f) / c.W * s.W, (y + 0.5f) / c.H * s.H) : graded[0];
                 int i = y * c.W + x;
                 prev[i] = Rgba.Lerp(col, prev[i], keep);
                 c.Px[i] = prev[i].WithA(1);
             }
+    }
+
+    Rgba Grade(Rgba col)
+    {
+        if (sat.Value != 1)
+        {
+            col.ToHsv(out float h, out float sa, out float v);
+            col = Rgba.Hsv(h, MathF.Min(1, sa * sat.Value), v);
+        }
+        if (match.Value) col = Match(col);
+        float g = gain.Value;
+        if (g != 1) col = new Rgba(MathF.Min(1, col.R * g), MathF.Min(1, col.G * g), MathF.Min(1, col.B * g));
+        return col;
     }
 }
 
