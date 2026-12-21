@@ -64,13 +64,19 @@ sealed class DuplicationCapture : IDisposable
         level = levels - 1;
         lw = Math.Max(1, w >> level);
         lh = Math.Max(1, h >> level);
+        // a GPU that can't make sRGB mips by itself would leave the small mip empty (black LEDs): keep the plain one there
+        bool linearMips = (dev.CheckFormatSupport(Format.B8G8R8A8_UNorm_SRgb) & FormatSupport.MipAutogen) != 0;
         mipTex = dev.CreateTexture2D(new Texture2DDescription
         {
-            Width = (uint)w, Height = (uint)h, MipLevels = (uint)levels, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
+            // typeless, seen through an sRGB view: the GPU averages the mips in linear light. Averaging the screen's
+            // gamma-encoded values made mixed areas (a red logo on black, text) come out too dark and muddy.
+            Width = (uint)w, Height = (uint)h, MipLevels = (uint)levels, ArraySize = 1, Format = linearMips ? Format.B8G8R8A8_Typeless : Format.B8G8R8A8_UNorm,
             SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
             BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource, MiscFlags = ResourceOptionFlags.GenerateMips,
         });
-        srv = dev.CreateShaderResourceView(mipTex);
+        srv = linearMips
+            ? dev.CreateShaderResourceView(mipTex, new ShaderResourceViewDescription(mipTex, ShaderResourceViewDimension.Texture2D, Format.B8G8R8A8_UNorm_SRgb))
+            : dev.CreateShaderResourceView(mipTex);
         staging = dev.CreateTexture2D(new Texture2DDescription
         {
             Width = (uint)lw, Height = (uint)lh, MipLevels = 1, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
@@ -107,9 +113,10 @@ sealed class DuplicationCapture : IDisposable
                             for (int yy = y0; yy < y1; yy++)
                             {
                                 byte* row = p + yy * map.RowPitch;
-                                for (int xx = x0; xx < x1; xx++, n++) { bb += row[xx * 4]; gg += row[xx * 4 + 1]; rr += row[xx * 4 + 2]; }
+                                for (int xx = x0; xx < x1; xx++, n++) { bb += Srgb.Lin[row[xx * 4]]; gg += Srgb.Lin[row[xx * 4 + 1]]; rr += Srgb.Lin[row[xx * 4 + 2]]; }
                             }
-                            dst[y * dw + x] = new Rgba(rr / n / 255f, gg / n / 255f, bb / n / 255f);
+                            // averaged in linear light too, then back to screen values
+                            dst[y * dw + x] = new Rgba(Srgb.Enc(rr / n), Srgb.Enc(gg / n), Srgb.Enc(bb / n));
                         }
                     }
                 }
@@ -130,4 +137,12 @@ sealed class DuplicationCapture : IDisposable
         staging?.Dispose(); srv?.Dispose(); mipTex?.Dispose();
         dup?.Dispose(); ctx?.Dispose(); dev?.Dispose();
     }
+}
+
+// sRGB <-> linear light, for averaging screen colours the way light mixes
+static class Srgb
+{
+    public static readonly float[] Lin = Enumerable.Range(0, 256).Select(i => Linear(i / 255f)).ToArray();
+    public static float Linear(float v) => v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
+    public static float Enc(float l) => l <= 0.0031308f ? l * 12.92f : 1.055f * MathF.Pow(l, 1 / 2.4f) - 0.055f;
 }
