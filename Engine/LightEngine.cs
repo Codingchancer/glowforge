@@ -203,6 +203,7 @@ public sealed class LightEngine : IDisposable
         {
             double frameStart = sw.Elapsed.TotalSeconds;
             long now = Environment.TickCount64;
+            GameMode.Update(Config);
 
             bool busy = connectTask != null && !connectTask.IsCompleted;
             if (!busy && reconnectNow && !Suspended)
@@ -257,6 +258,8 @@ public sealed class LightEngine : IDisposable
             double target = 1.0 / Math.Clamp(fps, 10, 120);
             still = moving || poked || touched || busy ? 0 : still + 1;
             Idle = still > StillFrames;
+            // full speed only while colours change; standing still, this thread may sleep on an efficiency core
+            Qos.Set(Idle || Paused ? Qos.Level.Eco : Qos.Level.High);
             if (!Idle) { clock.Frame(target); continue; }
             clock.Idle(IdleMs);
             if (touched) still = 0;
@@ -492,7 +495,10 @@ public sealed class LightEngine : IDisposable
 
         public void Loop()
         {
+            // last = what the device shows; spare = the next frame. Swapped after a send, so steady frames allocate
+            // nothing. Drivers must not keep the array they get (they copy what they need).
             var last = new Dictionary<RgbDevice, uint[]>();
+            var spare = new Dictionary<RgbDevice, uint[]>();
             int sends = 0, fails = 0;
             double busyMs = 0;
             long t0 = Environment.TickCount64;
@@ -504,6 +510,7 @@ public sealed class LightEngine : IDisposable
                 // the 250 ms timeout must not sneak frames out while Windows sleeps
                 if (Eng.Suspended) { last.Clear(); continue; }
                 bool dark = Eng.Paused;   // paused = lights off: black frames, sent once (or as keep-alive where a driver needs it)
+                Qos.Set(Eng.Idle || dark ? Qos.Level.Eco : Qos.Level.High);
                 bool wrote = false, failed = false;
                 sw.Restart();
                 foreach (var d in Devices)
@@ -512,14 +519,19 @@ public sealed class LightEngine : IDisposable
                     lock (Eng.Sync)
                     {
                         if (d.LedCount == 0) continue;
+                        if (!spare.TryGetValue(d, out snap) || snap.Length != d.Out.Length) spare[d] = snap = new uint[d.Out.Length];
                         // a device that's turned off is sent black: skipped, it would stay lit on its last colours
-                        snap = dark || !d.Layout.Enabled ? new uint[d.Out.Length] : (uint[])d.Out.Clone();
+                        if (dark || !d.Layout.Enabled) Array.Clear(snap);
+                        else Array.Copy(d.Out, snap, snap.Length);
                     }
-                    if (!Driver.AlwaysSend && last.TryGetValue(d, out var prev) && prev.AsSpan().SequenceEqual(snap)) continue;
+                    last.TryGetValue(d, out var prev);
+                    if (!Driver.AlwaysSend && prev != null && prev.AsSpan().SequenceEqual(snap)) continue;
                     try
                     {
                         wrote |= Driver.Send(d, snap);
                         last[d] = snap;
+                        if (prev != null && prev.Length == snap.Length) spare[d] = prev;
+                        else spare.Remove(d);
                     }
                     catch { failed = true; last.Remove(d); }
                 }

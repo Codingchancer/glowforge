@@ -84,6 +84,9 @@ public sealed class GigabyteGpuDriver : IRgbDriver
     public bool Send(RgbDevice d, uint[] colors)
     {
         if (gpu == IntPtr.Zero) return false;
+        // a full-screen game is in front: NVAPI I2C traffic is a known cause of stutter, so the card keeps its colour
+        // until the game is closed or minimised (the newest colour goes out then)
+        if (GameMode.Active && !first) return false;
         long now = Environment.TickCount64;
         if (now < nextSend) return false;   // I2C is slow: at most ~12 updates a second
         nextSend = now + 80;

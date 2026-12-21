@@ -151,6 +151,7 @@ public sealed class FanService : IDisposable
 
     void Loop()
     {
+        Qos.Set(Qos.Level.Eco);   // a few sensor reads a second: no need for a fast core
         if (!IsAdmin) { MonitorOnly(); return; }
         FanGuard.WaitForPrevious();
         try
@@ -166,6 +167,7 @@ public sealed class FanService : IDisposable
 
         Discover();
         long nextDiscover = Environment.TickCount64 + 10000;
+        int beat = 0;
         while (run)
         {
             FanGuard.Beat();
@@ -177,8 +179,14 @@ public sealed class FanService : IDisposable
                 try { lock (hw) { computer.Close(); computer.Open(); } } catch (Exception ex) { Log("reopen failed: " + ex.Message); }
                 Discover();
             }
-            try { Tick(); }
-            catch (Exception ex) { Failed(ex); }
+            // game mode: every other second, unless someone is watching or a fan test needs quick steps. Curves
+            // already change at most every 2 s and lose a sensor only after 5 s, so fans react as before.
+            bool slow = GameMode.Active && !Watching && Calibrating == null && !Headers.Any(h => h.SpinUntil > 0 || h.Kicking);
+            if (!slow || ++beat % 2 == 0)
+            {
+                try { Tick(); }
+                catch (Exception ex) { Failed(ex); }
+            }
             FanGuard.Beat();
             Thread.Sleep(1000);
         }
@@ -241,7 +249,7 @@ public sealed class FanService : IDisposable
         {
             foreach (var h in All(computer.Hardware))
             {
-                h.Update();
+                Update(h);
                 log.AppendLine($"{h.HardwareType} \"{h.Name}\": {h.Sensors.Count(s => s.SensorType == SensorType.Fan)} fans, {h.Sensors.Count(s => s.SensorType == SensorType.Control)} controls, {h.Sensors.Count(s => s.SensorType == SensorType.Temperature)} temps");
                 // only the motherboard's Super I/O chip: GPU fan control is experimental, left alone on purpose
                 if (h.HardwareType != HardwareType.SuperIO) continue;
@@ -272,6 +280,14 @@ public sealed class FanService : IDisposable
         DevLog.Append("fans.log", $"[{DateTime.Now:HH:mm:ss}] {text}{Environment.NewLine}");
     }
 
+    // NVIDIA sensors go through NVAPI, like the GPU's RGB chip: one at a time, so a sensor read never lands in the
+    // middle of an I2C colour write (overlapping NVAPI calls are a known source of stutter and failed writes)
+    static void Update(IHardware h)
+    {
+        if (h.HardwareType == HardwareType.GpuNvidia) lock (Drivers.NvApi.IoLock) h.Update();
+        else h.Update();
+    }
+
     internal static IEnumerable<IHardware> All(IEnumerable<IHardware> hs)
     {
         foreach (var h in hs)
@@ -294,7 +310,7 @@ public sealed class FanService : IDisposable
             if (computer == null) return temps;
             foreach (var h in All(computer.Hardware))
             {
-                h.Update();
+                Update(h);
                 foreach (var s in h.Sensors)
                 {
                     if (s.Value is not float v || float.IsNaN(v)) continue;
