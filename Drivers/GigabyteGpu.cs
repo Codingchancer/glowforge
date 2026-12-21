@@ -47,7 +47,7 @@ public sealed class GigabyteGpuDriver : IRgbDriver
                 ok = Handshake();
                 if (!ok) Sleep(100);
             }
-            if (!ok) { gpu = IntPtr.Zero; continue; }
+            if (!ok) { DevLog.Write($"GPU: {card.name} found, but its RGB chip didn't answer (NVAPI status {lastStatus})"); gpu = IntPtr.Zero; continue; }
 
             var d = new RgbDevice { Type = 2, Name = card.name, Vendor = "Gigabyte", Location = "nvapi:gpu" + i, Driver = this };
             d.Zones.Add(new Zone { Name = "GPU", Count = Zones });
@@ -60,12 +60,14 @@ public sealed class GigabyteGpuDriver : IRgbDriver
         return found;
     }
 
+    int lastStatus;
+
     bool Handshake()
     {
         var w = new byte[8]; w[0] = 0xAB;
-        if (!NvApi.Write(gpu, Addr, w)) return false;
+        if ((lastStatus = NvApi.WriteStatus(gpu, Addr, w)) != 0) return false;
         var r = new byte[4];
-        if (!NvApi.Read(gpu, Addr, r)) return false;
+        if ((lastStatus = NvApi.ReadStatus(gpu, Addr, r)) != 0) return false;
         return r[0] == 0xAB && !(r[1] == 0xAB && r[2] == 0xAB && r[3] == 0xAB);
     }
 
@@ -95,13 +97,15 @@ public sealed class GigabyteGpuDriver : IRgbDriver
         }
         if (!ok)
         {
+            DevLog.Write("GPU: a colour write failed");
             first = true;   // resend these colours next time instead of treating them as already shown
             throw new IOException("GPU didn't accept the data");
         }
         return true;
     }
 
-    public void Close() { gpu = IntPtr.Zero; }
+    // waits for a transfer in progress, so the chip is never left halfway through a command
+    public void Close() { lock (NvApi.IoLock) gpu = IntPtr.Zero; }
 }
 
 static class NvApi
@@ -131,6 +135,7 @@ static class NvApi
     static PciFn pci;
     static I2cFn i2cWrite, i2cRead;
     static readonly object io = new();
+    public static object IoLock => io;
 
     public static bool Load()
     {

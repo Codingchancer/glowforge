@@ -133,8 +133,9 @@ public sealed class LightEngine : IDisposable
                 if (found.Count > 0) { drivers.Add(drv); list.AddRange(found); names.Add(drv.Name); }
                 else drv.Close();
             }
-            catch { try { drv.Close(); } catch { } }
+            catch (Exception ex) { DevLog.Write($"{drv.Name}: scan failed: {ex.Message}"); try { drv.Close(); } catch { } }
         }
+        DevLog.Write($"scan: {list.Count} device(s): {string.Join(", ", list.Select(d => d.Name))}");
 
         string orgb = "";
         if (Config.UseOpenRgb)
@@ -548,6 +549,7 @@ public sealed class LightEngine : IDisposable
         long now = Environment.TickCount64;
         if (now < Interlocked.Read(ref nextAutoReconnect)) return;
         Interlocked.Exchange(ref nextAutoReconnect, now + 15000);
+        DevLog.Write($"{driverName} stopped responding: rescanning");
         failNote = $"⚠ {driverName} stopped responding, rescanned";
         Status = $"⚠ {driverName} stopped responding — rescanning devices…";
         Reconnect();
