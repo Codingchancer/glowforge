@@ -12,6 +12,17 @@ public sealed class FanAutoSetting
     public float GameLoad = 50;                        // % GPU or CPU a game must use to get its curve; 0 = every game
     public string Apps = "";                           // more programs that count as games (exe names, comma separated)
 
+    // Clearly quieter than Balanced (45:30, 60:45) while the PC does nothing: an idle CPU is often at 50-55 °C.
+    public const string SilentPoints = "55:20, 65:35, 75:50, 82:75, 88:100";
+    // Until Dec 2026. With the fans' own 30 % limit it came out within a few percent of Balanced at idle.
+    const string OldSilentPoints = "50:25, 65:35, 75:50, 82:75, 88:100";
+
+    public static void QuieterSilent(AppConfig cfg)
+    {
+        foreach (var c in cfg.Curves) if (c.Name == "Silent" && c.Points == OldSilentPoints) c.Points = SilentPoints;
+        foreach (var f in cfg.Fans.Values) f.LowerDefaultMin();
+    }
+
     // A curve that follows another fan can't be used here: that fan may follow this very choice, and the two would
     // hold each other at one speed whatever the temperature does.
     public static bool Usable(string id, IReadOnlyList<FanCurve> curves) => Usable(id, curves, new());
@@ -33,7 +44,7 @@ public sealed class FanAutoSetting
             if (c == null) curves.Add(c = new FanCurve { Name = name, Sensor = FanService.MaxKey, Points = points, HystDown = down, Response = response });
             return c.Id;
         }
-        Away = Pick(Away, "Silent", "50:25, 65:35, 75:50, 82:75, 88:100", 4, 4);
+        Away = Pick(Away, "Silent", SilentPoints, 4, 4);
         Normal = Pick(Normal, "Balanced", "45:30, 60:45, 70:60, 80:85, 85:100", 3, 2);
         Game = Pick(Game, "Performance", "40:45, 55:60, 65:75, 75:90, 80:100", 3, 1);
     }

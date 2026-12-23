@@ -127,4 +127,37 @@ public class FanAutoTests
         Assert.Equal(FanSpot.Away, FanAuto.Decide(FanSpot.Game, false, 300, 5));
         Assert.Equal(FanSpot.Away, FanAuto.Decide(FanSpot.Away, true, 300, 5));   // heavy work without a game
     }
+
+    static FanSetting Measured(float min, float stop) => new() { Mode = "Shared", Min = min, Cal = new FanCalibration { StopPct = stop, StartPct = stop } };
+
+    // At idle Silent and Balanced both ended up at about 30 %: Silent asked for less, the fans' own limit lifted it.
+    [Fact]
+    public void SilentIsClearlyQuieterAtIdleAfterTheUpgrade()
+    {
+        var cfg = new AppConfig { Version = 2 };
+        cfg.Curves.Add(new FanCurve { Name = "Silent", Points = "50:25, 65:35, 75:50, 82:75, 88:100" });
+        cfg.Curves.Add(new FanCurve { Name = "Balanced", Points = "45:30, 60:45, 70:60, 80:85, 85:100" });
+        cfg.Curves.Add(new FanCurve { Name = "Mine", Points = "50:25, 60:90" });
+        cfg.Fans["ok"] = Measured(30, 5);
+        cfg.Fans["stalls"] = Measured(30, 20);
+        cfg.Fans["own limit"] = Measured(40, 5);
+        cfg.Fans["not measured"] = new FanSetting();
+        try
+        {
+            cfg.Save();
+            var c = AppConfig.Load();
+            Assert.Equal(AppConfig.CurrentVersion, c.Version);
+            Assert.Equal(new float[] { 20, 30, 40, 30 }, new[] { "ok", "stalls", "own limit", "not measured" }.Select(k => c.Fans[k].Min));
+            Assert.Equal("50:25, 60:90", c.Curves[2].Points);
+            float At(int i, float t) => Math.Max(c.Fans["ok"].Min, FanService.Curve(c.Curves[i].Points, t));
+            foreach (var t in new float[] { 45, 50, 55 }) Assert.True(At(1, t) - At(0, t) >= 10, $"{t} C: {At(0, t)} and {At(1, t)}");
+            // hot is as before
+            foreach (var t in new float[] { 65, 70, 80, 88 }) Assert.Equal(FanService.Curve("50:25, 65:35, 75:50, 82:75, 88:100", t), At(0, t), 2);
+            // changed once: a limit set back to 30 afterwards stays
+            c.Fans["ok"].Min = 30;
+            c.Save();
+            Assert.Equal(30, AppConfig.Load().Fans["ok"].Min);
+        }
+        finally { File.Delete(AppConfig.FilePath); foreach (var b in AppConfig.Backups()) if (b.Contains("v2-before")) File.Delete(b); }
+    }
 }

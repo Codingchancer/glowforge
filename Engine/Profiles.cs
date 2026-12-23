@@ -178,7 +178,7 @@ public sealed class AppConfig
     // backup that parses is used. A backup is made once a day and before every version migration (backups\, 14 kept).
     // "Restore from a backup" puts the chosen file in glowforge.restore.json, which wins on the next start.
 
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
     public static string BackupDir => Path.Combine(AppContext.BaseDirectory, "backups");
     static string RestorePath => Path.Combine(AppContext.BaseDirectory, "glowforge.restore.json");
     public static string LoadProblem { get; private set; }   // shown to the user once the window is up
@@ -232,6 +232,7 @@ public sealed class AppConfig
         if (c.Version < CurrentVersion && File.Exists(FilePath)) Backup($"v{c.Version}-before-v{CurrentVersion}");
         if (c.Version < 1) { c.Fps = 60; c.Version = 1; }
         if (c.Version < 2) c.Version = 2;   // v2 (Dec 2026): rules, playlist, curves, API, WLED; all new fields default safely
+        if (c.Version < 3) { FanAutoSetting.QuieterSilent(c); c.Version = 3; }
         if (c.Profiles.Count == 0) c.Profiles.AddRange(Defaults());
         foreach (var p in c.Profiles)
         {

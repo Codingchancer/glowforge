@@ -13,10 +13,19 @@ public sealed class FanSetting
     public float Fixed = 50;                        // % for Fixed
     public string Sensor = FanService.CpuKey;       // temperature that drives the curve
     public string Points = "40:30, 60:45, 75:70, 85:100";   // temp °C : speed %
-    public float Min = 30;                          // never below this (and never below FanService.HardMin)
+    public float Min = DefaultMin;                     // never below this (and never below FanService.HardMin)
     public string CurveId = "";                     // Mode "Shared": a curve from AppConfig.Curves
     public float StepUp = 10, StepDown = 3;         // most the speed may change per second, in %; 0 = at once
     public FanCalibration Cal;                      // what calibration measured, or null
+
+    public const float DefaultMin = 30;             // a careful guess for a fan nobody measured
+
+    // Calibration showed the fan still turns well below the careful guess: a quiet curve may go down to HardMin.
+    // A limit the user picked stays.
+    public void LowerDefaultMin()
+    {
+        if (Min == DefaultMin && Cal is { NoFan: false, NoControl: false } c && Math.Max(c.StopPct, c.StartPct) + 5 <= FanService.HardMin) Min = FanService.HardMin;
+    }
 }
 
 // One fan header the board lets software control.
@@ -766,7 +775,7 @@ public sealed class FanService : IDisposable
     {
         r.Status = status;
         r.Phase = 3;
-        if (r.Result != null) lock (cfg) { if (!cfg.Fans.TryGetValue(r.Header.Id, out var s)) cfg.Fans[r.Header.Id] = s = new FanSetting(); s.Cal = r.Result; }
+        if (r.Result != null) lock (cfg) { if (!cfg.Fans.TryGetValue(r.Header.Id, out var s)) cfg.Fans[r.Header.Id] = s = new FanSetting(); bool first = s.Cal == null; s.Cal = r.Result; if (first) s.LowerDefaultMin(); }
         // back to whatever the user set, at once (no ramp from the test speed)
         r.Header.LastPct = -1;
         r.Header.LastSetAt = 0;
