@@ -175,7 +175,7 @@ public sealed class FanService : IDisposable
         }
         catch (Exception ex) { Status = "Couldn't open the hardware: " + ex.Message; Log(ex.ToString()); return; }
 
-        Discover();
+        TryDiscover();
         long nextDiscover = Environment.TickCount64 + 10000;
         int beat = 0;
         while (run)
@@ -186,14 +186,14 @@ public sealed class FanService : IDisposable
             {
                 rediscover = false;
                 RestoreAll();   // everything back to the BIOS / the hubs' own control before the list changes
-                Discover();
+                TryDiscover();
             }
             // nothing found yet (e.g. PawnIO was started after GlowForge): look again every 10 s
             if (Headers.Length == 0 && Environment.TickCount64 >= nextDiscover)
             {
                 nextDiscover = Environment.TickCount64 + 10000;
                 try { lock (hw) { computer.Close(); computer.Open(); } } catch (Exception ex) { Log("reopen failed: " + ex.Message); }
-                Discover();
+                TryDiscover();
             }
             // game mode: every other second, unless someone is watching or a fan test needs quick steps. Curves
             // already change at most every 2 s and lose a sensor only after 5 s, so fans react as before.
@@ -252,6 +252,14 @@ public sealed class FanService : IDisposable
             if (Watching || Environment.TickCount64 < Interlocked.Read(ref WatchUntil)) try { Read(); } catch (Exception ex) { Log("sensor read failed: " + ex.Message); }
             Thread.Sleep(1000);
         }
+    }
+
+    // A sensor that fails during the search may not end the program. The fans found before stay (the BIOS has them at
+    // this point); with none found the loop searches again in 10 s.
+    void TryDiscover()
+    {
+        try { Discover(); }
+        catch (Exception ex) { Log("fan search failed: " + ex); }
     }
 
     void Discover()

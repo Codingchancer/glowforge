@@ -270,4 +270,52 @@ public class CheckupTests
     [InlineData("192.168.1.9", 6742, false)]
     public void GlowForgeKnowsItsOwnOpenRgbPort(string host, int port, bool us) =>
         Assert.Equal(us, new AppConfig { Host = host, Port = port, OrgbServerPort = 6742 }.OpenRgbIsUs);
+
+    // an error outside an effect (here: a device without its LED positions) used to end the whole program
+    [Fact]
+    public void AnErrorWhileDrawingDoesntStopTheLights()
+    {
+        var eng = new LightEngine(Cfg("rainbow"));
+        Set(eng, "running", true);
+        Set(eng, "connectTask", new TaskCompletionSource().Task);   // no scan of the real hardware
+        var th = new Thread(() => typeof(LightEngine).GetMethod("Loop", BF)!.Invoke(eng, null)) { IsBackground = true };
+        eng.PreviewVisible = true;
+        th.Start();
+        try
+        {
+            Thread.Sleep(400);
+            long before = eng.FrameVersion;
+            Assert.True(before > 0);
+            lock (eng.Sync) eng.Devices.Add(null);
+            Thread.Sleep(600);
+            Assert.True(th.IsAlive);
+            lock (eng.Sync) eng.Devices.Remove(null);
+            Thread.Sleep(1200);
+            long back = eng.FrameVersion;
+            Thread.Sleep(500);
+            Assert.True(eng.FrameVersion > back + 5, "the lights go on moving");
+        }
+        finally { Set(eng, "running", false); th.Join(2000); }
+        Assert.False(th.IsAlive);
+        string log = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"));
+        Assert.Equal(1, log.Split("(lighting: skipped").Length - 1);   // written down once, not for every frame
+        File.Delete(Path.Combine(AppContext.BaseDirectory, "crash.log"));
+    }
+
+    [Fact]
+    public void OnlyPawnIosOwnSignatureIsAccepted()
+    {
+        var check = typeof(LightEngine).Assembly.GetType("GlowForge.UI.Installer")!.GetMethod("SignedByPawnIo", BF | BindingFlags.Static)!;
+        bool Ok(string f) => (bool)check.Invoke(null, new object[] { f })!;
+        Assert.False(Ok(typeof(CheckupTests).Assembly.Location));                                    // not signed
+        Assert.False(Ok(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "coreclr.dll")));   // validly signed, by Microsoft
+        string real = @"C:\Program Files\PawnIO\PawnIOUtil.exe";
+        if (!File.Exists(real)) return;
+        Assert.True(Ok(real));
+        string changed = Path.Combine(Path.GetTempPath(), "gf-pawnio-changed.exe");
+        var b = File.ReadAllBytes(real);
+        b[b.Length / 3] ^= 1;
+        File.WriteAllBytes(changed, b);
+        try { Assert.False(Ok(changed)); } finally { File.Delete(changed); }
+    }
 }

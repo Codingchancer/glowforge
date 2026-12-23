@@ -207,14 +207,23 @@ public sealed class LightEngine : IDisposable
     Task conflictTask;
     Task gpuTry;
 
+    readonly Stopwatch time = new();   // the frames' clock; goes on when Frames starts again after an error
+
+    // An error while drawing or sending costs that frame, not the program: the lights keep their colours for a moment.
     void Loop()
     {
-        var sw = Stopwatch.StartNew();
-        double last = 0, fpsT = 0;
+        time.Start();
+        reconnectNow = true;
+        Survive.Run("lighting", () => running, Frames, () => touched = true);   // the lost frame may have been the last change
+    }
+
+    void Frames()
+    {
+        var sw = time;
+        double last = sw.Elapsed.TotalSeconds, fpsT = last;
         int frames = 0, still = 0;
         bool missed = false;   // something changed while no frame was rendered: the next rendered one counts as changed
         long nextPoll = 0;
-        reconnectNow = true;
         while (running)
         {
             double frameStart = sw.Elapsed.TotalSeconds;
@@ -631,7 +640,7 @@ public sealed class LightEngine : IDisposable
                 lock (Sync) devs = Devices.Where(d => d.Driver == drv).ToList();
                 if (devs.Count == 0) continue;
                 var w = new Worker { Driver = drv, Devices = devs, Eng = this };
-                w.Thread = new Thread(w.Loop) { IsBackground = true, Name = "GlowForge " + drv.Name, Priority = ThreadPriority.AboveNormal };
+                w.Thread = new Thread(() => Survive.Run(drv.Name, () => w.Run, w.Loop)) { IsBackground = true, Name = "GlowForge " + drv.Name, Priority = ThreadPriority.AboveNormal };
                 workers.Add(w);
                 w.Thread.Start();
             }

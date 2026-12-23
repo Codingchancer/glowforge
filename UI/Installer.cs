@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32;
 
 namespace GlowForge.UI;
@@ -180,7 +181,7 @@ static class Installer
                 var bytes = http.GetByteArrayAsync(PawnIoUrl).GetAwaiter().GetResult();
                 File.WriteAllBytes(file, bytes);
             }
-            if (!SignedAndTrusted(file)) return "The PawnIO setup didn't pass Windows' signature check, so it wasn't run. Fan control stays off; you can install PawnIO yourself from pawnio.eu.";
+            if (!SignedByPawnIo(file)) return "The downloaded PawnIO setup isn't signed by its maker, so it wasn't run. Fan control stays off; you can install PawnIO yourself from pawnio.eu.";
             using var p = Process.Start(new ProcessStartInfo(file, "-install") { UseShellExecute = true, Verb = "runas" });
             p?.WaitForExit(180000);
             return PawnIoInstalled ? null : "PawnIO wasn't installed, so fan control stays off. You can install it later from the Cooling page.";
@@ -229,6 +230,24 @@ static class Installer
             Marshal.FinalReleaseComObject(link);
         }
         finally { Marshal.FinalReleaseComObject(shell); }
+    }
+
+    // A valid signature alone only says that somebody with a certificate made the file. PawnIO runs as admin and
+    // installs a driver, so it must be its author's: every release is signed as "namazso.eu". The name, not one
+    // certificate, which is replaced every few years.
+    const string PawnIoSigner = "namazso.eu";
+    internal static bool SignedByPawnIo(string file) => SignedAndTrusted(file) && Signer(file) == PawnIoSigner;
+
+    static string Signer(string file)
+    {
+        try
+        {
+#pragma warning disable SYSLIB0057   // the replacement can't read the certificate out of a signed exe
+            using var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(file));
+#pragma warning restore SYSLIB0057
+            return cert.GetNameInfo(X509NameType.SimpleName, false);
+        }
+        catch { return null; }
     }
 
     // Authenticode check with the certificate chain, through WinVerifyTrust (as Explorer does before running a file).

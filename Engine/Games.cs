@@ -57,7 +57,7 @@ public sealed class GameInput : IDisposable
         run = true;
         cs2Thread = new Thread(Cs2Loop) { IsBackground = true, Name = "GlowForge CS2 GSI" };
         cs2Thread.Start();
-        lolThread = new Thread(LolLoop) { IsBackground = true, Name = "GlowForge League" };
+        lolThread = new Thread(() => Survive.Run("League", () => run, LolLoop)) { IsBackground = true, Name = "GlowForge League" };
         lolThread.Start();
     }
 
