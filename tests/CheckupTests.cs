@@ -318,4 +318,40 @@ public class CheckupTests
         File.WriteAllBytes(changed, b);
         try { Assert.False(Ok(changed)); } finally { File.Delete(changed); }
     }
+
+    static readonly Updater.Release Rel = new(new Version(9, 9), "v9.9", "x.exe", "u", 1, "", "");
+    static Exception Http(int code) => new HttpRequestException("x", null, (HttpStatusCode)code);
+
+    [Fact]
+    public void AFailedDownloadIsTriedAgainForTenMinutes()
+    {
+        var r = new Updater.Retry();
+        long now = 1000;
+        var waits = new List<long>();
+        while (r.Failed(Rel, Http(504), now))
+        {
+            long start = now;
+            Assert.False(r.Due(now));
+            while (!r.Due(now)) now += 1000;
+            waits.Add((now - start) / 1000);
+            Assert.True(waits.Count < 10);
+        }
+        Assert.Equal(new long[] { 30, 120, 420 }, waits);
+        Assert.Null(r.Release);                          // gave up: the user is told
+        Assert.False(r.Due(now + 1_000_000));
+        Assert.True(r.Failed(Rel, Http(504), now));      // the next update starts fresh
+        r.Clear();
+        Assert.False(r.Failed(Rel, Http(404), now));     // gone: no point
+        Assert.Null(r.Release);
+    }
+
+    [Fact]
+    public void OnlyPassingErrorsAreRetriedAndTheMessageIsReadable()
+    {
+        foreach (var e in new[] { Http(500), Http(502), Http(504), Http(429), Http(408), new HttpRequestException("no such host"), new TaskCanceledException(), new IOException("The download stopped") })
+            Assert.True(Updater.IsTemporary(e), e.Message);
+        foreach (var e in new[] { Http(404), Http(403), new InvalidOperationException(), new UnauthorizedAccessException(), new DirectoryNotFoundException() })
+            Assert.False(Updater.IsTemporary(e), e.GetType().Name);
+        Assert.Equal("GitHub is busy right now.", Updater.Explain(Http(504)));
+    }
 }

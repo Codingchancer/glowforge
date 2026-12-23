@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -59,7 +60,7 @@ public static class Updater
     public static async Task<Release> Latest()
     {
         using var r = await http.GetAsync(Api);
-        if (r.StatusCode == System.Net.HttpStatusCode.NotFound) return null;   // no release yet
+        if (r.StatusCode == HttpStatusCode.NotFound) return null;   // no release yet
         r.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
         var root = doc.RootElement;
@@ -81,6 +82,48 @@ public static class Updater
     }
 
     public static bool IsNewer(Release r) => r != null && r.Version > Current;
+
+    // ---- when a download fails ----
+
+    // GitHub busy, the connection dropped or a broken file: worth another try. A file that's gone (404) or a program
+    // error isn't.
+    public static bool IsTemporary(Exception ex) => ex switch
+    {
+        HttpRequestException { StatusCode: { } s } => (int)s >= 500 || s is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests,
+        HttpRequestException or TaskCanceledException => true,
+        IOException => ex is not (DirectoryNotFoundException or FileNotFoundException or PathTooLongException),
+        _ => false,
+    };
+
+    // The same in words for the user; the log keeps the original message.
+    public static string Explain(Exception ex) => ex switch
+    {
+        HttpRequestException { StatusCode: { } s } when (int)s >= 500 || s == HttpStatusCode.TooManyRequests => "GitHub is busy right now.",
+        HttpRequestException { StatusCode: HttpStatusCode.NotFound } => "The file isn't on GitHub any more.",
+        HttpRequestException { StatusCode: null } => "GitHub can't be reached. Is the internet connection working?",
+        TaskCanceledException => "GitHub didn't answer in time.",
+        _ => ex.Message,
+    };
+
+    // A failed download is tried again by itself after these waits, about 10 minutes in all.
+    public sealed class Retry
+    {
+        static readonly int[] WaitSeconds = { 30, 120, 420 };
+        public Release Release { get; private set; }   // null = nothing waits
+        long at;
+        int failed;
+
+        // Returns false when it isn't worth trying again: tell the user.
+        public bool Failed(Release r, Exception ex, long now)
+        {
+            if (!IsTemporary(ex) || failed >= WaitSeconds.Length) { Clear(); return false; }
+            Release = r;
+            at = now + WaitSeconds[failed++] * 1000L;
+            return true;
+        }
+        public bool Due(long now) => Release != null && now >= at;
+        public void Clear() { Release = null; failed = 0; }
+    }
 
     static readonly TimeSpan StallTime = TimeSpan.FromSeconds(60);
 

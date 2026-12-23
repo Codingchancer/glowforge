@@ -1217,12 +1217,20 @@ sealed class MainForm : Form, IApiHost
     long nextUpdateCheck = Environment.TickCount64 + 60_000;   // a minute after start, then every 6 hours
     Updater.Release pendingUpdate;                             // newer release waiting (Auto: for the game to end; Ask: for a yes)
     bool updating, askedForUpdate, asking;   // asking: the "Install GlowForge …?" dialog is open
+    readonly Updater.Retry retry = new();                      // a failed download that is tried again by itself
+    bool retryAsked;                                           // the user pressed Install for it (not the automatic update)
     string declinedTag;                                        // answered "no" to this release: not installed by itself this session
 
     void UpdateTick()
     {
         // the timer keeps ticking while a dialog is open: nothing may install behind the user's back while they decide
         if (updating || asking) return;
+        if (retry.Release != null)
+        {
+            if (!retryAsked && cfg.Updates != "Auto") retry.Clear();   // switched off in the meantime
+            else if (retry.Due(Environment.TickCount64) && !GameMode.Active) InstallUpdate(retry.Release, false, again: true);
+            return;
+        }
         if (pendingUpdate != null && cfg.Updates == "Auto" && !GameMode.Active) { InstallUpdate(pendingUpdate, false); return; }
         if (Environment.TickCount64 < nextUpdateCheck || cfg.Updates == "Off" || !Updater.CanUpdate) return;
         nextUpdateCheck = Environment.TickCount64 + 6 * 3600_000L;
@@ -1237,7 +1245,8 @@ sealed class MainForm : Form, IApiHost
         catch (Exception ex)
         {
             DevLog.Write("update check failed: " + ex.Message);
-            if (manual) Dialog.Okay(this, "Updates", "Couldn't reach GitHub to check for updates (" + ex.Message + ").", "OK");
+            if (manual) Dialog.Okay(this, "Updates", "Couldn't check for updates. " + Updater.Explain(ex), "OK");
+            else nextUpdateCheck = Environment.TickCount64 + 15 * 60_000L;   // not only in 6 hours
             return;
         }
         if (!Updater.IsNewer(r))
@@ -1269,7 +1278,8 @@ sealed class MainForm : Form, IApiHost
         }
     }
 
-    async void InstallUpdate(Updater.Release r, bool ask)
+    // again: another try after a failed download, without telling the user each time
+    async void InstallUpdate(Updater.Release r, bool ask, bool again = false)
     {
         if (updating || asking) return;   // one install at a time, one question at a time
         bool yes = true;
@@ -1284,14 +1294,17 @@ sealed class MainForm : Form, IApiHost
             // "no" holds: in Auto mode the next tick would otherwise install it anyway
             declinedTag = r.Tag;
             pendingUpdate = null;
+            retry.Clear();
             return;
         }
         if (updating) return;
         updating = true;
-        tray.ShowBalloonTip(5000, "GlowForge update", $"Downloading version {r.Version}…", ToolTipIcon.Info);
+        if (!again) { retry.Clear(); retryAsked = ask; }
+        if (!again) tray.ShowBalloonTip(5000, "GlowForge update", $"Downloading version {r.Version}…", ToolTipIcon.Info);
         try
         {
             string file = await Updater.Download(r);
+            retry.Clear();
             cfg.UpdatedTo = r.Tag;
             try { lock (eng.Sync) cfg.Save(); } catch { }
             Updater.Install(file);   // the setup asks this copy to exit, then starts the new one
@@ -1301,7 +1314,13 @@ sealed class MainForm : Form, IApiHost
             updating = false;
             pendingUpdate = null;    // tried: wait for the next check instead of retrying every second
             DevLog.Write("update failed: " + ex.Message);
-            tray.ShowBalloonTip(8000, "GlowForge update", "The update didn't install: " + ex.Message, ToolTipIcon.Warning);
+            if (retry.Failed(r, ex, Environment.TickCount64))
+            {
+                // the user is waiting for this one: say once that it goes on by itself
+                if (retryAsked && !again) tray.ShowBalloonTip(8000, "GlowForge update", $"{Updater.Explain(ex)} GlowForge keeps trying for about 10 minutes.", ToolTipIcon.Info);
+                return;
+            }
+            tray.ShowBalloonTip(8000, "GlowForge update", $"Version {r.Version} didn't install. {Updater.Explain(ex)} GlowForge looks again later, or use Settings \u203A Check for updates now.", ToolTipIcon.Warning);
         }
     }
 
