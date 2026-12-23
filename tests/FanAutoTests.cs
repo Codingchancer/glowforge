@@ -120,12 +120,13 @@ public class FanAutoTests
     }
 
     [Fact]
-    public void Light_game_follows_the_normal_and_away_rules()
+    public void The_away_curve_waits_until_no_game_is_running()
     {
-        Assert.Equal(FanSpot.Game, FanAuto.Decide(FanSpot.Game, true, 9999, 5));
-        Assert.Equal(FanSpot.Normal, FanAuto.Decide(FanSpot.Game, false, 0, 5));
-        Assert.Equal(FanSpot.Away, FanAuto.Decide(FanSpot.Game, false, 300, 5));
-        Assert.Equal(FanSpot.Away, FanAuto.Decide(FanSpot.Away, true, 300, 5));   // heavy work without a game
+        Assert.Equal(FanSpot.Game, FanAuto.Decide(FanSpot.Game, true, true));
+        Assert.Equal(FanSpot.Normal, FanAuto.Decide(FanSpot.Game, false, true));     // light, also when nobody is there
+        Assert.Equal(FanSpot.Normal, FanAuto.Decide(FanSpot.Away, false, true));     // away, the game behind another window
+        Assert.Equal(FanSpot.Away, FanAuto.Decide(FanSpot.Away, true, false));      // no game
+        Assert.Equal(FanSpot.Normal, FanAuto.Decide(FanSpot.Normal, true, false));
     }
 
     static FanSetting Measured(float min, float stop) => new() { Mode = "Shared", Min = min, Cal = new FanCalibration { StopPct = stop, StartPct = stop } };

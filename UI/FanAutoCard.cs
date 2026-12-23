@@ -99,7 +99,7 @@ sealed class FanAutoCard : DockPanel
             followers = cfg.Fans.Values.Count(f => f.Mode == "Shared");
         }
         string Name(string id, string usual) => list.FirstOrDefault(c => c.Id == id)?.Name ?? usual;
-        now.Text = !s.Enabled ? $"{Name(s.Game, "Performance")} in heavy games, {Name(s.Normal, "Balanced")} at the PC, {Name(s.Away, "Silent")} when you're away."
+        now.Text = !s.Enabled ? $"{Name(s.Game, "Performance")} in heavy games, {Name(s.Normal, "Balanced")} at the PC, {Name(s.Away, "Silent")} when you're away and no game is running."
             : !FanService.IsAdmin ? "Starts once GlowForge runs as administrator."
             : followers == 0 ? "No fan uses a shared curve yet. Set your fans to \u201CShared curve\u201D."
             : fans.AutoText ?? "Starting…";

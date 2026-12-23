@@ -91,11 +91,14 @@ public sealed class FanAuto
         return Heavy;
     }
 
-    // A light game is just another program: the normal curve, or the away one when nobody touches the PC.
-    public static FanSpot Decide(FanSpot spot, bool heavy, double idleSeconds, float awayMinutes) =>
-        spot != FanSpot.Game || heavy ? spot : idleSeconds >= Math.Max(1, awayMinutes) * 60 ? FanSpot.Away : FanSpot.Normal;
+    // A light game gets the normal curve, also while nobody touches the PC: a game left farming keeps the GPU and CPU
+    // warm, so the quiet away curve has to wait until no game is running, in front or behind other windows.
+    public static FanSpot Decide(FanSpot spot, bool heavy, bool gameRunning) =>
+        spot == FanSpot.Game ? (heavy ? spot : FanSpot.Normal) : spot == FanSpot.Away && gameRunning ? FanSpot.Normal : spot;
 
-    public void Reset() { Spot = FanSpot.Normal; GameName = null; gameWindow = IntPtr.Zero; lastGame = 0; Heavy = false; load = float.NaN; lightSince = 0; }
+    public bool GameRunning { get; private set; }   // the last game's window still exists
+
+    public void Reset() { Spot = FanSpot.Normal; GameName = null; gameWindow = IntPtr.Zero; GameRunning = false; lastGame = 0; Heavy = false; load = float.NaN; lightSince = 0; }
 
     // busiest: the higher of the GPU's and CPU's load in %, null when neither can be read
     public FanSpot Update(FanAutoSetting s, float? busiest, long now)
@@ -104,9 +107,10 @@ public sealed class FanAuto
         bool game = GameIn(h, s.Apps, out var name);
         if (game) { gameWindow = h; GameName = name; }
         bool open = gameWindow != IntPtr.Zero && IsWindow(gameWindow) && IsWindowVisible(gameWindow);
+        GameRunning = open;
         bool beside = open && !IsIconic(gameWindow) && h != IntPtr.Zero && MonitorFromWindow(h, 2) != MonitorFromWindow(gameWindow, 2);
         double idle = Automation.IdleSeconds();
-        return Decide(Step(game, open, beside, idle, s.AwayMinutes, now), StepLoad(busiest, s.GameLoad, now), idle, s.AwayMinutes);
+        return Decide(Step(game, open, beside, idle, s.AwayMinutes, now), StepLoad(busiest, s.GameLoad, now), GameRunning);
     }
 
     static bool GameIn(IntPtr h, string extra, out string name)

@@ -459,12 +459,12 @@ public sealed class FanService : IDisposable
                 foreach (var r in Sensors)
                     if (r.Type == "Load" && r.Name is ("GPU Core" or "CPU Total") && !(busiest >= r.Value)) busiest = r.Value;
                 var spot = auto.Update(s, busiest, now);
-                bool light = auto.Spot == FanSpot.Game && spot != FanSpot.Game;
+                bool light = auto.Spot != FanSpot.Normal && spot == FanSpot.Normal;   // a game that's light, or still open while away
                 string id = spot == FanSpot.Game ? s.Game : spot == FanSpot.Away ? s.Away : s.Normal;
                 FanCurve c;
                 lock (cfg) c = FanAutoSetting.Usable(id, cfg.Curves) ? cfg.Curves.First(x => x.Id == id) : null;
                 pick = c?.Id;
-                text = (spot == FanSpot.Game ? $"In a game ({auto.GameName})" : spot == FanSpot.Away ? "You're away" : light ? $"Light game ({auto.GameName})" : "You're using the PC")
+                text = (spot == FanSpot.Game ? $"In a game ({auto.GameName})" : spot == FanSpot.Away ? "You're away" : light ? (auto.Spot == FanSpot.Away ? $"You're away, but {auto.GameName} is running" : $"Light game ({auto.GameName})") : "You're using the PC")
                     + (c != null ? $": {c.Name}" : ": no curve picked, so each fan uses its own");
                 // it may have rested for hours: start from the temperature now, not from what it held back then
                 if (c != null && pick != autoCurve) c.Reset();
