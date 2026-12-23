@@ -108,6 +108,9 @@ public sealed class NanoleafDriver : IRgbDriver
         return list;
     }
 
+    // exit or sleep: the last colour (black) must go out at once, even right after another one, or the light stays on
+    public void ResetThrottle() { lock (devs) foreach (var p in devs.Values) { p.NextAt = 0; p.Last = null; } }
+
     public bool Send(RgbDevice d, uint[] colors)
     {
         Panels p;

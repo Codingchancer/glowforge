@@ -198,16 +198,14 @@ public sealed class MysticLightDriver : IRgbDriver
     {
         (string Type, uint[] Last) s;
         lock (devs) if (!devs.TryGetValue(d, out s)) return false;
-        bool any = false;
         for (int i = 0; i < colors.Length; i++)
         {
             if (s.Last != null && s.Last[i] == colors[i]) continue;
             int r = setColor(s.Type, (uint)i, R(colors[i]), G(colors[i]), B(colors[i]));
             if (r != 0) throw new IOException($"Mystic Light refused a colour ({r})");
-            any = true;
         }
         lock (devs) devs[d] = (s.Type, (uint[])colors.Clone());
-        return any;
+        return true;   // every area shows its colour now (false would mean: not shown, send it again)
     }
 
     public void Close() { lock (devs) devs.Clear(); }

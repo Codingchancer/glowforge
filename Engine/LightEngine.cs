@@ -40,6 +40,9 @@ public sealed class LightEngine : IDisposable
     readonly Canvas result = new(CW, CH), scratch = new(CW, CH);
     readonly Rgba[] preview = new Rgba[CW * CH];
     readonly Ctx ctx = new();
+    const double ClockSpan = 6 * 3600, FadeTime = 1.5;   // seconds
+    double effectsFrom, fadeUntil;   // when the effects' clock last started over; the end of the fade after it
+    Rgba[] fadeFrom;                 // the picture before the jump, while it fades out
     readonly AudioInput audio = new();
     readonly ScreenInput screen = new();
     readonly SensorInput sensors = new();
@@ -232,6 +235,8 @@ public sealed class LightEngine : IDisposable
                 if (Client.DeviceListChanged) { Client.DeviceListChanged = false; connectTask = Task.Run(Connect); }
             }
 
+            audio.StopIfUnused();
+
             // something that fights over the devices started again (SignalRGB at logon, for example): close it, rescan
             if (!busy && !Suspended && Config.AutoCloseConflicts && now >= nextConflictCheck && (conflictTask == null || conflictTask.IsCompleted))
             {
@@ -285,7 +290,15 @@ public sealed class LightEngine : IDisposable
     {
         bool dirty = touched;
         touched = false;
-        ctx.T = t;
+        // Effects work with 32-bit times, which get too coarse after days (a week: ~16 steps a second instead of 60). So
+        // their clock starts over every few hours, and the picture fades across the jump.
+        if (t - effectsFrom > ClockSpan)
+        {
+            effectsFrom = t;
+            fadeFrom = (Rgba[])preview.Clone();
+            fadeUntil = t + FadeTime;
+        }
+        ctx.T = t - effectsFrom;
         ctx.Dt = dt;
         bool needAudio = false, needScreen = false, needKeys = false, needSensors = false, needGame = false;
         int cap = 0;
@@ -320,6 +333,12 @@ public sealed class LightEngine : IDisposable
             try { l.Effect.Render(scratch, ctx); } catch { continue; }
             Composite(result, scratch, l.Opacity, l.Blend);
         }
+        if (fadeFrom != null && t < fadeUntil)
+        {
+            float old = Math.Min(1, (float)((fadeUntil - t) / FadeTime));
+            for (int i = 0; i < fadeFrom.Length; i++) result.Px[i] = Rgba.Lerp(result.Px[i], fadeFrom[i], old);
+        }
+        else fadeFrom = null;
         if (dirty || !Bytes(result.Px).SequenceEqual(Bytes(preview)))
         {
             dirty = true;
@@ -383,7 +402,7 @@ public sealed class LightEngine : IDisposable
         }
         if (dirty) FrameVersion++;
 
-        if (TestHeaders || CountHeader >= 0 || identifying != null || anyExternal) return true;
+        if (TestHeaders || CountHeader >= 0 || identifying != null || anyExternal || fadeFrom != null) return true;
         foreach (var l in Active.Layers)
             if (l.Enabled && l.Opacity > 0 && !l.Effect.Still) return true;
         return false;
@@ -564,7 +583,11 @@ public sealed class LightEngine : IDisposable
                     if (!Driver.AlwaysSend && prev != null && prev.AsSpan().SequenceEqual(snap)) continue;
                     try
                     {
-                        wrote |= Driver.Send(d, snap);
+                        // a driver that isn't called every frame says false when the device didn't take the colours (Windows
+                        // hasn't handed it over yet): not shown, so they're offered again
+                        bool took = Driver.Send(d, snap);
+                        if (!took && !Driver.AlwaysSend) continue;
+                        wrote |= took;
                         last[d] = snap;
                         if (prev != null && prev.Length == snap.Length) spare[d] = prev;
                         else spare.Remove(d);

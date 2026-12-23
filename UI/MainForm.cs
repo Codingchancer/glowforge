@@ -548,7 +548,17 @@ sealed class MainForm : Form, IApiHost
         test.Click += (_, _) => { eng.TestHeaders = test.Checked; eng.Touch(); };
         m.Opening += (_, _) => test.Checked = eng.TestHeaders;
         var useOrgb = new ToolStripMenuItem("Also use OpenRGB (for other devices)") { CheckOnClick = true };
-        useOrgb.Click += (_, _) => { cfg.UseOpenRgb = useOrgb.Checked; MarkDirty(); eng.Reconnect(); };
+        useOrgb.Click += (_, _) =>
+        {
+            if (useOrgb.Checked && cfg.OrgbServer && cfg.OpenRgbIsUs)
+            {
+                Dialog.Okay(this, "OpenRGB", $"GlowForge shares its own devices on port {cfg.OrgbServerPort}, so it would only find itself there. Turn off \u201CShare devices with OpenRGB apps\u201D first, or change OrgbServerPort in glowforge.json.", "OK");
+                return;
+            }
+            cfg.UseOpenRgb = useOrgb.Checked;
+            MarkDirty();
+            eng.Reconnect();
+        };
         m.Opening += (_, _) => useOrgb.Checked = cfg.UseOpenRgb;
         var restore = new ToolStripMenuItem("Restore settings from a backup");
         restore.DropDownOpening += (_, _) =>
@@ -1589,7 +1599,7 @@ sealed class MainForm : Form, IApiHost
     {
         orgb?.Dispose(); orgb = null;
         if (!cfg.OrgbServer) return;
-        if (cfg.UseOpenRgb && cfg.Port == cfg.OrgbServerPort && cfg.Host is "127.0.0.1" or "localhost")
+        if (cfg.UseOpenRgb && cfg.OpenRgbIsUs)
         {
             Dialog.Okay(this, "Share devices", $"GlowForge also uses OpenRGB on port {cfg.Port}, so it can't share its own devices on that port. Turn off \u201CAlso use OpenRGB\u201D or change OrgbServerPort in glowforge.json.", "OK");
             cfg.OrgbServer = false; MarkDirty();

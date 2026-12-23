@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -150,6 +152,8 @@ public sealed class AppConfig
     public int ApiPort = LocalApi.DefaultPort;
     public string ApiToken = "";
     public bool UseOpenRgb;
+    // the OpenRGB address to connect to is the one GlowForge shares its own devices on
+    [JsonIgnore] public bool OpenRgbIsUs => Port == OrgbServerPort && (Host is "127.0.0.1" or "::1" || "localhost".Equals(Host, StringComparison.OrdinalIgnoreCase));
     public int[] ArgbLeds = { 0, 0 };   // D_LED1/D_LED2 (and D_LED3 on IT5711 boards) LED counts, 0 = detect
     [JsonIgnore] public int CountingHeader = -1;   // header being counted on the Devices page: driven with CountMax LEDs
     public const int CountMax = 300;
@@ -224,12 +228,10 @@ public sealed class AppConfig
             }
         }
         c ??= new AppConfig { Version = CurrentVersion };
+        Repair(c);
         if (c.Version < CurrentVersion && File.Exists(FilePath)) Backup($"v{c.Version}-before-v{CurrentVersion}");
         if (c.Version < 1) { c.Fps = 60; c.Version = 1; }
         if (c.Version < 2) c.Version = 2;   // v2 (Dec 2026): rules, playlist, curves, API, WLED; all new fields default safely
-        c.FanAuto ??= new();
-        c.Profiles ??= new();
-        c.Profiles.RemoveAll(p => p == null);
         if (c.Profiles.Count == 0) c.Profiles.AddRange(Defaults());
         foreach (var p in c.Profiles)
         {
@@ -240,12 +242,47 @@ public sealed class AppConfig
         return c;
     }
 
+    // A damaged or hand-edited file can hold null where the program expects a list, a text or a setting ("Zones": null)
+    // and then couldn't start. Every such field gets its default back, and empty entries leave their list. Fields that
+    // are null by default (a fan's calibration) may stay null.
+    static void Repair(object o)
+    {
+        object fresh = null;
+        foreach (var f in o.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (f.FieldType.IsValueType || f.IsInitOnly || f.IsDefined(typeof(JsonIgnoreAttribute), false)) continue;
+            var v = f.GetValue(o);
+            if (v == null)
+            {
+                v = f.GetValue(fresh ??= Activator.CreateInstance(o.GetType()));
+                if (v == null) continue;
+                f.SetValue(o, v);
+            }
+            if (v is IDictionary d)
+            {
+                foreach (var k in d.Keys.Cast<object>().Where(k => d[k] == null).ToList()) d.Remove(k);
+                foreach (var x in d.Values) if (Ours(x)) Repair(x); else if (x is IList inner) DropNulls(inner);
+            }
+            else if (v is IList l)
+            {
+                DropNulls(l);
+                foreach (var x in l) if (Ours(x)) Repair(x);
+            }
+            else if (Ours(v)) Repair(v);
+        }
+        static bool Ours(object x) => x.GetType() is { IsClass: true } t && t.Assembly == typeof(AppConfig).Assembly;
+        static void DropNulls(IList l) { if (!l.IsFixedSize) for (int i = l.Count - 1; i >= 0; i--) if (l[i] == null) l.RemoveAt(i); }
+    }
+
     public void Save()
     {
         foreach (var p in Profiles) foreach (var l in p.Layers) l.Capture();
         Backup(DateTime.Now.ToString("yyyyMMdd"));
         var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Opts));
+        // the fan thread adds a fan's calibration under this lock; without it a save at that moment failed
+        string json;
+        lock (this) json = JsonSerializer.Serialize(this, Opts);
+        File.WriteAllText(tmp, json);
         File.Move(tmp, FilePath, true);
     }
 

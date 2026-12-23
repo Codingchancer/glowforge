@@ -102,6 +102,9 @@ public sealed class LifxDriver : IRgbDriver
         catch (SocketException) { return false; }
     }
 
+    // exit or sleep: the last colour (black) must go out at once, even right after another one, or the light stays on
+    public void ResetThrottle() { lock (bulbs) foreach (var b in bulbs.Values) { b.NextAt = 0; b.Last = null; } }
+
     public static ushort[] HsbkOf(uint c)
     {
         Span<byte> b = stackalloc byte[8];

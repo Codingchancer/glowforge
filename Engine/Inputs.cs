@@ -189,8 +189,24 @@ public sealed class AudioInput : IDisposable
         }
     }
 
+    const int UnusedMs = 10000;
+    long lastUse;
+    WasapiLoopbackCapture stopping;
+
+    // No effect has listened for a while (another profile, paused): stop capturing the sound. Snapshot starts it again.
+    // Called every frame by the lighting thread, the same one that calls Snapshot.
+    public void StopIfUnused()
+    {
+        var c = cap;
+        if (c == null || c == stopping || Environment.TickCount64 - lastUse < UnusedMs) return;
+        stopping = c;
+        nextStart = 0;
+        Task.Run(() => { try { c.StopRecording(); } catch { } });   // RecordingStopped clears `cap`
+    }
+
     public void Snapshot(AudioState st, float dt)
     {
+        lastUse = Environment.TickCount64;
         EnsureStarted();
         bool silent;
         lock (l) silent = Environment.TickCount64 - lastData > 250;

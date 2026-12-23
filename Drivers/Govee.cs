@@ -83,6 +83,9 @@ public sealed class GoveeDriver : IRgbDriver
         return true;
     }
 
+    // exit or sleep: the last colour (black) must go out at once, even right after another one, or the light stays on
+    public void ResetThrottle() { lock (lights) foreach (var l in lights.Values) { l.NextAt = 0; l.Last = 0xFFFFFFFF; } }
+
     void Cmd(Light l, string cmd, string data)
     {
         var b = Encoding.UTF8.GetBytes($"{{\"msg\":{{\"cmd\":\"{cmd}\",\"data\":{data}}}}}");

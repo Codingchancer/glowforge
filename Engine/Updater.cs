@@ -82,6 +82,25 @@ public static class Updater
 
     public static bool IsNewer(Release r) => r != null && r.Version > Current;
 
+    static readonly TimeSpan StallTime = TimeSpan.FromSeconds(60);
+
+    // HttpClient's timeout ends once the headers are in, so a connection that goes quiet would be waited on forever
+    // (and no update would be looked for again): give up when nothing arrives for `stall`.
+    public static async Task Copy(Stream from, Stream to, TimeSpan stall)
+    {
+        var buf = new byte[81920];
+        using var quiet = new CancellationTokenSource();
+        while (true)
+        {
+            quiet.CancelAfter(stall);
+            int n;
+            try { n = await from.ReadAsync(buf, quiet.Token); }
+            catch (OperationCanceledException) { throw new IOException("The download stopped: GitHub sent nothing for a while."); }
+            if (n == 0) return;
+            await to.WriteAsync(buf.AsMemory(0, n));
+        }
+    }
+
     // Downloads the release's setup into the protected update folder and checks it. Returns the file, or throws.
     public static async Task<string> Download(Release r)
     {
@@ -98,7 +117,8 @@ public static class Updater
                 || !(host == "github.com" || host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase)))
                 throw new IOException("The download was sent from " + host + ", not GitHub.");
             using var fs = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None);
-            await resp.Content.CopyToAsync(fs);
+            using var body = await resp.Content.ReadAsStreamAsync();
+            await Copy(body, fs, StallTime);
         }
         var info = new FileInfo(part);
         if (info.Length != r.Size) { Clean(); throw new IOException($"The download has {info.Length} bytes, GitHub lists {r.Size}."); }

@@ -185,6 +185,18 @@ public sealed class FuryRamDriver : IRgbDriver
 
     public bool Send(RgbDevice d, uint[] colors)
     {
+        try { return SendFrame(d, colors); }
+        catch
+        {
+            // the sticks show a frame only once its transaction is applied: after a failed write the cache can't say
+            // what they show, and keeping it would count these colours as shown and never send them again
+            cache.Clear();
+            throw;
+        }
+    }
+
+    bool SendFrame(RgbDevice d, uint[] colors)
+    {
         if (d != dev || bus == null) return false;
         if (sentOnce && GameMode.Active && !force) return false;   // no SMBus traffic while a game is in front
         double now = DriverHelp.NowMs();
