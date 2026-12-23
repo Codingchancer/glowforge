@@ -10,6 +10,7 @@ sealed class FanAutoCard : DockPanel
     readonly FanService fans;
     readonly Check on = new("Switch curves automatically") { Dock = DockStyle.Top, Height = 30 };
     readonly Picker game = new("Curve in a game") { Width = 146 }, normal = new("Curve while you use the PC") { Width = 146 }, away = new("Curve while you're away") { Width = 146 };
+    readonly NumBox load = new() { Minimum = 0, Maximum = 95, Width = 52 };
     readonly NumBox minutes = new() { Minimum = 1, Maximum = 240, Width = 52 };
     readonly Field apps = new("e.g. mygame, emulator", "Other programs that count as games") { Dock = DockStyle.Top };
     readonly Label now = new() { Dock = DockStyle.Top, Height = 40, Tag = "dim", UseMnemonic = false, Padding = new Padding(0, 4, 0, 0) };
@@ -28,15 +29,19 @@ sealed class FanAutoCard : DockPanel
         BackColor = Theme.Bg;
         Padding = new Padding(0, 0, 0, 10);
 
+        FlowLayoutPanel Words(params Control[] left)
+        {
+            var words = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = Theme.Panel };
+            foreach (var c in left) { c.Margin = c is Label ? new Padding(0, 7, 4, 0) : new Padding(0, 2, 4, 0); words.Controls.Add(c); }
+            return words;
+        }
         Control Row(Control picker, params Control[] left)
         {
             var row = new DockPanel { Dock = DockStyle.Top, Height = 36, BackColor = Theme.Panel };
-            var words = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = Theme.Panel };
-            foreach (var c in left) { c.Margin = c is Label ? new Padding(0, 7, 4, 0) : new Padding(0, 2, 4, 0); words.Controls.Add(c); }
             var right = new Panel { Dock = DockStyle.Right, Width = picker.Width, BackColor = Theme.Panel };
             picker.Location = new Point(0, 2);
             right.Controls.Add(picker);
-            row.Controls.Add(words);
+            row.Controls.Add(Words(left));
             row.Controls.Add(right);
             return row;
         }
@@ -46,8 +51,13 @@ sealed class FanAutoCard : DockPanel
         body.Controls.Add(new Label { Text = "Also games (.exe names, separated by commas)", Dock = DockStyle.Top, Height = 24, Tag = "dim", Padding = new Padding(0, 4, 0, 0) });
         body.Controls.Add(Row(away, L("Away after"), minutes, L("min")));
         body.Controls.Add(Row(normal, L("Using the PC")));
-        body.Controls.Add(Row(game, L("In a game")));
-        body.Height = 36 * 3 + 24 + apps.Height + 2;
+        var heavy = Words(L("if it uses over"), load, L("% of the GPU or CPU"));
+        heavy.Dock = DockStyle.Top;
+        heavy.Height = 36;
+        Theme.Tips.SetToolTip(load, "Lighter games use the normal curve. 0 = every game.");
+        body.Controls.Add(heavy);
+        body.Controls.Add(Row(game, L("In a heavy game")));
+        body.Height = 36 * 4 + 24 + apps.Height + 2;
         card.Controls.Add(body);
         card.Controls.Add(now);
         card.Controls.Add(on);
@@ -58,6 +68,7 @@ sealed class FanAutoCard : DockPanel
         game.SelectedIndexChanged += (_, _) => { if (game.SelectedIndex >= 0) Save(s => s.Game = ids[game.SelectedIndex]); };
         normal.SelectedIndexChanged += (_, _) => { if (normal.SelectedIndex >= 0) Save(s => s.Normal = ids[normal.SelectedIndex]); };
         away.SelectedIndexChanged += (_, _) => { if (away.SelectedIndex >= 0) Save(s => s.Away = ids[away.SelectedIndex]); };
+        load.ValueChanged += (_, _) => Save(s => s.GameLoad = (float)load.Value);
         minutes.ValueChanged += (_, _) => Save(s => s.AwayMinutes = (float)minutes.Value);
         apps.Box.TextChanged += (_, _) => Save(s => s.Apps = apps.Box.Text.Trim());
         now.SizeChanged += (_, _) => { if (now.Width != fitWidth) { fitWidth = now.Width; Fit(); } };
@@ -88,11 +99,11 @@ sealed class FanAutoCard : DockPanel
             followers = cfg.Fans.Values.Count(f => f.Mode == "Shared");
         }
         string Name(string id, string usual) => list.FirstOrDefault(c => c.Id == id)?.Name ?? usual;
-        now.Text = !s.Enabled ? $"{Name(s.Game, "Performance")} in games, {Name(s.Normal, "Balanced")} at the PC, {Name(s.Away, "Silent")} when you're away."
+        now.Text = !s.Enabled ? $"{Name(s.Game, "Performance")} in heavy games, {Name(s.Normal, "Balanced")} at the PC, {Name(s.Away, "Silent")} when you're away."
             : !FanService.IsAdmin ? "Starts once GlowForge runs as administrator."
             : followers == 0 ? "No fan uses a shared curve yet. Set your fans to \u201CShared curve\u201D."
             : fans.AutoText ?? "Starting…";
-        var key = $"{s.Enabled}|{s.Game}|{s.Normal}|{s.Away}|{s.AwayMinutes}|" + string.Join("|", list.Select(c => c.Id + c.Name));
+        var key = $"{s.Enabled}|{s.Game}|{s.Normal}|{s.Away}|{s.AwayMinutes}|{s.GameLoad}|" + string.Join("|", list.Select(c => c.Id + c.Name));
         if (key == shown) { Fit(); return; }
         shown = key;
         loading = true;
@@ -104,6 +115,7 @@ sealed class FanAutoCard : DockPanel
             p.Items.AddRange(list.Select(c => (object)c.Name).ToArray());
             p.SelectedIndex = ids.IndexOf(id);
         }
+        load.Value = (decimal)Math.Clamp(s.GameLoad, 0, 95);
         minutes.Value = (decimal)Math.Clamp(s.AwayMinutes, 1, 240);
         if (apps.Box.Text.Trim() != s.Apps) apps.Box.Text = s.Apps;
         body.Visible = s.Enabled;

@@ -9,6 +9,7 @@ public sealed class FanAutoSetting
     public bool Enabled;
     public string Game = "", Normal = "", Away = "";   // curve ids from AppConfig.Curves
     public float AwayMinutes = 5;
+    public float GameLoad = 50;                        // % GPU or CPU a game must use to get its curve; 0 = every game
     public string Apps = "";                           // more programs that count as games (exe names, comma separated)
 
     // A curve that follows another fan can't be used here: that fan may follow this very choice, and the two would
@@ -58,16 +59,43 @@ public sealed class FanAuto
         return Spot = idleSeconds >= Math.Max(1, awayMinutes) * 60 ? FanSpot.Away : FanSpot.Normal;
     }
 
-    public void Reset() { Spot = FanSpot.Normal; GameName = null; gameWindow = IntPtr.Zero; lastGame = 0; }
+    public bool Heavy { get; private set; }
+    float load = float.NaN;               // busier of GPU and CPU, averaged over about 10 s
+    long loadAt, lightSince;
+    public const int LightMs = 60000;     // a menu or loading screen doesn't end a heavy game
 
-    public FanSpot Update(FanAutoSetting s, long now)
+    // Is the PC working hard? On when the average reaches the limit; off after a minute well below it.
+    // No reading counts as heavy: the louder curve is the safe guess.
+    public bool StepLoad(float? now, float limit, long at)
+    {
+        if (limit <= 0 || now is not float v) { lightSince = 0; return Heavy = true; }
+        float dt = Math.Clamp((at - loadAt) / 1000f, 0, 10);
+        load = float.IsNaN(load) ? v : load + (v - load) * (1 - MathF.Exp(-dt / 10));
+        loadAt = at;
+        if (load >= limit) { lightSince = 0; return Heavy = true; }
+        if (!Heavy) return false;
+        if (load >= limit * 0.7f) { lightSince = 0; return true; }
+        if (lightSince == 0) lightSince = at;
+        if (at - lightSince >= LightMs) { Heavy = false; lightSince = 0; }
+        return Heavy;
+    }
+
+    // A light game is just another program: the normal curve, or the away one when nobody touches the PC.
+    public static FanSpot Decide(FanSpot spot, bool heavy, double idleSeconds, float awayMinutes) =>
+        spot != FanSpot.Game || heavy ? spot : idleSeconds >= Math.Max(1, awayMinutes) * 60 ? FanSpot.Away : FanSpot.Normal;
+
+    public void Reset() { Spot = FanSpot.Normal; GameName = null; gameWindow = IntPtr.Zero; lastGame = 0; Heavy = false; load = float.NaN; lightSince = 0; }
+
+    // busiest: the higher of the GPU's and CPU's load in %, null when neither can be read
+    public FanSpot Update(FanAutoSetting s, float? busiest, long now)
     {
         var h = GetForegroundWindow();
         bool game = GameIn(h, s.Apps, out var name);
         if (game) { gameWindow = h; GameName = name; }
         bool open = gameWindow != IntPtr.Zero && IsWindow(gameWindow) && IsWindowVisible(gameWindow);
         bool beside = open && !IsIconic(gameWindow) && h != IntPtr.Zero && MonitorFromWindow(h, 2) != MonitorFromWindow(gameWindow, 2);
-        return Step(game, open, beside, Automation.IdleSeconds(), s.AwayMinutes, now);
+        double idle = Automation.IdleSeconds();
+        return Decide(Step(game, open, beside, idle, s.AwayMinutes, now), StepLoad(busiest, s.GameLoad, now), idle, s.AwayMinutes);
     }
 
     static bool GameIn(IntPtr h, string extra, out string name)

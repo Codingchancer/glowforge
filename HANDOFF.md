@@ -35,6 +35,7 @@ This file was last brought up to date on **21 Dec 2026, evening** (after PR #2).
 
 - `Engine/FanAuto.cs` decides game / normal / away; `FanService.PickAuto` turns that into a shared curve that overrides `FanSetting.CurveId` in `Apply` while it's on. The fans' own settings are never changed, and floor, ramp, lost-sensor and guard logic run after it. Only fans in "Shared" mode follow. Off by default; the card is `UI/FanAutoCard.cs` on the Cooling page.
 - A game is a program from a known game folder, Roblox, Minecraft (Java with a GLFW30 window), the user's own list, or any other full-screen program that isn't in `NotGames` (browsers, players, tools). Leaving takes 15 s (alt-tab), closing is at once, and a game showing on another monitor still counts. A game in front beats "away", because a gamepad isn't input to Windows.
+- The game curve also needs load: the busier of `GPU Core` and `CPU Total`, averaged over ~10 s, must reach `GameLoad` (50%, 0 = every game); it lets go after a minute under 70% of that. A lighter game gets the normal curve, or the away one. No load reading counts as heavy.
 - "Follow another fan" curves are refused here (`Usable`): a fan could end up following itself.
 - Tested with `tests/FanAutoTests.cs` and a fake fan port through `Control`; not yet on real fans or in a real game.
 

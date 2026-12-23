@@ -79,4 +79,52 @@ public class FanAutoTests
         Assert.False(FanAutoSetting.Usable("gone", all));
         Assert.True(FanAutoSetting.Usable(ok.Id, all));
     }
+
+    // feeds one load for some seconds, one reading a second; returns whether it counts as heavy at the end
+    static bool Load(FanAuto a, ref long t, int seconds, float? load, float limit = 50)
+    {
+        bool on = false;
+        for (int i = 0; i < seconds; i++) on = a.StepLoad(load, limit, (t += 1000));
+        return on;
+    }
+
+    [Fact]
+    public void Only_real_load_counts_as_heavy()
+    {
+        var a = new FanAuto();
+        long t = 1000000;
+        Assert.False(Load(a, ref t, 600, 21));
+        Assert.False(Load(a, ref t, 3, 95));        // a short spike
+        Assert.False(Load(a, ref t, 60, 21));
+        Assert.True(Load(a, ref t, 15, 95));        // a heavy game
+        Assert.True(Load(a, ref t, 45, 10));        // its loading screen
+        Assert.True(Load(a, ref t, 20, 95));
+        Assert.False(Load(a, ref t, 120, 10));      // sits in a menu, or a light game now
+    }
+
+    [Fact]
+    public void Load_around_the_limit_does_not_flap()
+    {
+        var a = new FanAuto();
+        long t = 1000000;
+        Load(a, ref t, 60, 60);
+        for (int i = 0; i < 300; i++) Assert.True(Load(a, ref t, 5, i % 2 == 0 ? 42 : 58));
+    }
+
+    [Fact]
+    public void No_limit_or_no_reading_means_every_game_counts()
+    {
+        long t = 1000000;
+        Assert.True(Load(new FanAuto(), ref t, 1, 1, limit: 0));
+        Assert.True(Load(new FanAuto(), ref t, 1, null));
+    }
+
+    [Fact]
+    public void Light_game_follows_the_normal_and_away_rules()
+    {
+        Assert.Equal(FanSpot.Game, FanAuto.Decide(FanSpot.Game, true, 9999, 5));
+        Assert.Equal(FanSpot.Normal, FanAuto.Decide(FanSpot.Game, false, 0, 5));
+        Assert.Equal(FanSpot.Away, FanAuto.Decide(FanSpot.Game, false, 300, 5));
+        Assert.Equal(FanSpot.Away, FanAuto.Decide(FanSpot.Away, true, 300, 5));   // heavy work without a game
+    }
 }
