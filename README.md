@@ -17,6 +17,7 @@ It's a small native .NET 10 app with its own USB, HID and I2C drivers, so most d
 
 **Fans**
 - Curves based on CPU, GPU or any other sensor, plus shared Silent, Balanced and Performance curves for all fans at once.
+- Automatic switching: Performance in games, Balanced while you use the PC, Silent when you're away (Cooling page).
 - Calibration finds each fan's lowest and highest speed.
 - A safety guard hands the fans back to the BIOS if GlowForge crashes, is killed or freezes.
 - Lian Li UNI hubs and NZXT Kraken coolers (fans, pump, liquid temperature) on the same page (Settings › Add devices › Fan hubs and AIO coolers).

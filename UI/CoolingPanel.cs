@@ -130,7 +130,8 @@ sealed class CoolingPanel : DockPanel
 
     Control BuildCurves()
     {
-        var side = new DockPanel { Dock = DockStyle.Right, Width = 340, Padding = new Padding(12, 10, 0, 6), BackColor = Theme.Bg };
+        var side = new DockPanel { Dock = DockStyle.Right, Width = 340 + ScrollPanel.Gutter, Padding = new Padding(12, 10, 0, 6), BackColor = Theme.Bg };
+        var column = new DockPanel { BackColor = Theme.Bg };
         var card = new RoundPanel { Dock = DockStyle.Fill, Padding = new Padding(14, 10, 14, 12) };
         var buttons = buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, WrapContents = false, BackColor = Theme.Panel, Padding = new Padding(0, 6, 0, 0) };
         var add = new FlatBtn("New curve", AddCurve, glyph: "\uE710");
@@ -150,7 +151,7 @@ sealed class CoolingPanel : DockPanel
         curveList.RightClicked += _ =>
         {
             var m = Theme.Menu();
-            if (fans.Headers.Length > 0) m.Items.Add("Use for all fans", null, (_, _) => UseForAll());
+            if (fans.Headers.Length > 0 && !cfg.FanAuto.Enabled) m.Items.Add("Use for all fans", null, (_, _) => UseForAll());
             m.Items.Add("Edit…", null, (_, _) => EditSelected());
             m.Items.Add("Copy", null, (_, _) => CopySelected());
             m.Items.Add(new ToolStripSeparator());
@@ -162,16 +163,27 @@ sealed class CoolingPanel : DockPanel
         card.Controls.Add(buttons);
         card.Controls.Add(new Label { Text = "Several fans can use one curve. Mix curves to follow whichever of CPU or GPU needs more air.", Dock = DockStyle.Top, Height = 38, Tag = "dim" });
         card.Controls.Add(new Label { Text = "Shared curves", Font = Theme.Big, Dock = DockStyle.Top, Height = 26 });
-        side.Controls.Add(card);
+        column.Controls.Add(card);
+        autoCard = new FanAutoCard(cfg, fans);
+        autoCard.Changed += () => { Changed?.Invoke(); RefreshCurves(); EnableUseAll(); };
+        column.Controls.Add(autoCard);
+        // fills the window's height; in a low window the curves keep room for three and the column scrolls instead
+        var scroll = new ScrollPanel(column) { Dock = DockStyle.Fill };
+        void Fit() { int h = Math.Max(scroll.Height, autoCard.Height + 330); if (column.Height != h) column.Height = h; }
+        scroll.SizeChanged += (_, _) => Fit();
+        autoCard.SizeChanged += (_, _) => Fit();
+        side.Controls.Add(scroll);
         return side;
     }
 
     FlatBtn useAll;
+    FanAutoCard autoCard;
 
     void EnableUseAll()
     {
-        useAll.Enabled = curveList.SelectedIndex >= 0 && fans.Headers.Length > 0;
-        Theme.Tips.SetToolTip(useAll, fans.Headers.Length == 0 ? "Needs GlowForge running as administrator." : "Puts every fan GlowForge controls on this curve.");
+        useAll.Enabled = curveList.SelectedIndex >= 0 && fans.Headers.Length > 0 && !cfg.FanAuto.Enabled;
+        Theme.Tips.SetToolTip(useAll, fans.Headers.Length == 0 ? "Needs GlowForge running as administrator."
+            : cfg.FanAuto.Enabled ? "Automatic switching picks the curve. Turn it off to pick one yourself." : "Puts every fan GlowForge controls on this curve.");
     }
 
     // every fan GlowForge controls (not on BIOS) goes onto the selected curve; with none controlled yet, every
@@ -213,7 +225,8 @@ sealed class CoolingPanel : DockPanel
     // how many fans use a curve, directly or through a mix
     int UsedBy(string id)
     {
-        lock (cfg) return cfg.Fans.Values.Count(f => f.Mode == "Shared" && f.CurveId == id) + cfg.Curves.Count(c => c.Kind == "Mix" && c.Inputs.Contains(id));
+        lock (cfg) return cfg.Fans.Values.Count(f => f.Mode == "Shared" && f.CurveId == id) + cfg.Curves.Count(c => c.Kind == "Mix" && c.Inputs.Contains(id))
+            + (cfg.FanAuto.Enabled && (cfg.FanAuto.Game == id || cfg.FanAuto.Normal == id || cfg.FanAuto.Away == id) ? 1 : 0);
     }
 
     internal void RefreshCurves(string select = null)
@@ -326,6 +339,8 @@ sealed class CoolingPanel : DockPanel
             cards.ResumeLayout();
         }
         foreach (var c in built) c.Update(fans.Ready, t);
+        autoCard.Reload();
+        EnableUseAll();
         // curve descriptions name sensors and fans: refresh them now and then, without losing the selection
         if (curveList.Count > 0 && !curveList.Focused) RefreshCurves();
     }
@@ -567,6 +582,7 @@ sealed class CoolingPanel : DockPanel
             shared.Items.Add("New curve…");
             shared.SelectedIndex = ids.IndexOf(cur);
             loading = false;
+            shared.Enabled = !owner.cfg.FanAuto.Enabled;   // automatic switching picks it
         }
 
         void ShowRows()

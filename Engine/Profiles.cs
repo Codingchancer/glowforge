@@ -157,6 +157,7 @@ public sealed class AppConfig
     public Dictionary<string, DeviceLayout> Layouts = new();
     public Dictionary<string, FanSetting> Fans = new();   // fan header id -> setting (lock the AppConfig to change)
     public List<FanCurve> Curves = new();                 // shared fan curves (lock the AppConfig to change)
+    public FanAutoSetting FanAuto = new();                // switch curves by itself: in a game, normally, away (lock the AppConfig)
     public List<string> Pinned = new();                   // sensor keys pinned on the Monitoring page
     public List<AutoRule> Rules = new();                  // automation, checked top to bottom
     public Playlist Playlist = new();
@@ -226,6 +227,7 @@ public sealed class AppConfig
         if (c.Version < CurrentVersion && File.Exists(FilePath)) Backup($"v{c.Version}-before-v{CurrentVersion}");
         if (c.Version < 1) { c.Fps = 60; c.Version = 1; }
         if (c.Version < 2) c.Version = 2;   // v2 (Dec 2026): rules, playlist, curves, API, WLED; all new fields default safely
+        c.FanAuto ??= new();
         c.Profiles ??= new();
         c.Profiles.RemoveAll(p => p == null);
         if (c.Profiles.Count == 0) c.Profiles.AddRange(Defaults());

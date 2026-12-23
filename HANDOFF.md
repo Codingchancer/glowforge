@@ -31,6 +31,13 @@ This file was last brought up to date on **21 Dec 2026, evening** (after PR #2).
 
 ## 0. Changes since the sections below were written (21 Dec 2026)
 
+### Automatic fan curve switching (23 Dec 2026)
+
+- `Engine/FanAuto.cs` decides game / normal / away; `FanService.PickAuto` turns that into a shared curve that overrides `FanSetting.CurveId` in `Apply` while it's on. The fans' own settings are never changed, and floor, ramp, lost-sensor and guard logic run after it. Only fans in "Shared" mode follow. Off by default; the card is `UI/FanAutoCard.cs` on the Cooling page.
+- A game is a program from a known game folder, Roblox, Minecraft (Java with a GLFW30 window), the user's own list, or any other full-screen program that isn't in `NotGames` (browsers, players, tools). Leaving takes 15 s (alt-tab), closing is at once, and a game showing on another monitor still counts. A game in front beats "away", because a gamepad isn't input to Windows.
+- "Follow another fan" curves are refused here (`Usable`): a fan could end up following itself.
+- Tested with `tests/FanAutoTests.cs` and a fake fan port through `Control`; not yet on real fans or in a real game.
+
 **Merged in PR #1 and PR #2 (21 Dec 2026), mostly not tried on real hardware:**
 - **Game-safe engine** (`Engine/GameMode.cs`, `d2e9e4b`): per-thread QoS (High while colours change, Eco when still). Game mode, on by default: with a full-screen app in front, the GPU RGB chip and the FURY RAM keep their colour (no I2C/SMBus traffic) and sensors are read every 2 s. NVIDIA sensor reads share the NVAPI I2C lock. Key effects use Raw Input.
 - **Network lights** (`Drivers/Govee.cs`, `Lifx.cs`, `Nanoleaf.cs`): official LAN APIs, change-only, rate-limited; only scanned when turned on (Settings › Add devices).

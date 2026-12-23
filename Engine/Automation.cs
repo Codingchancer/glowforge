@@ -128,7 +128,7 @@ public sealed class Automation
         return false;
     }
 
-    static HashSet<string> Names(string apps) => (apps ?? "").Split(',', ';')
+    internal static HashSet<string> Names(string apps) => (apps ?? "").Split(',', ';')
         .Select(a => a.Trim()).Select(a => a.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? a[..^4] : a)
         .Where(a => a.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
 

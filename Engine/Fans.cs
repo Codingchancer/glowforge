@@ -127,6 +127,9 @@ public sealed class FanService : IDisposable
     public volatile TempReading[] Temps = Array.Empty<TempReading>();
     public volatile SensorReading[] Sensors = Array.Empty<SensorReading>();
     public readonly SensorHistory History = new();
+    readonly FanAuto auto = new();
+    string autoCurve;                        // the curve automatic switching has picked; null = each fan's own
+    public volatile string AutoText;         // what it's doing now, for the Cooling page
     public volatile bool Watching;           // a page shows sensors: without admin they're only read while it does
     public long WatchUntil;                  // the API asked for sensors: keep reading them until then
     public volatile CalibrationRun Calibrating;
@@ -406,6 +409,7 @@ public sealed class FanService : IDisposable
     {
         Ready = true;
         long now = Environment.TickCount64;
+        if (PickAuto(now)) nextApply = 0;
         bool spinning = Headers.Any(h => h.SpinUntil > 0) || Calibrating != null || Headers.Any(h => h.Software && h.LastPct >= 0 && h.Kicking);
         if (now < nextApply && !spinning) return;
         nextApply = now + ApplyMs;
@@ -421,6 +425,36 @@ public sealed class FanService : IDisposable
         if (Headers.Any(h => h.Software && h.Port.Guarded) && !FanGuard.Running) guarded = chips.Count > 0 && FanGuard.Ensure();
         Status = $"{Headers.Length} fan headers · {Headers.Count(h => h.Software)} controlled by GlowForge"
             + (Headers.Any(h => h.Software && h.Port.Guarded) && !guarded ? " · ⚠ the fan guard isn't running" : "");
+    }
+
+    // Automatic switching: which shared curve the fans follow right now. True when that changed.
+    bool PickAuto(long now)
+    {
+        string pick = null, text = null;
+        try
+        {
+            FanAutoSetting s;
+            lock (cfg) s = cfg.FanAuto;
+            if (!s.Enabled) auto.Reset();
+            else
+            {
+                var spot = auto.Update(s, now);
+                string id = spot == FanSpot.Game ? s.Game : spot == FanSpot.Away ? s.Away : s.Normal;
+                FanCurve c;
+                lock (cfg) c = FanAutoSetting.Usable(id, cfg.Curves) ? cfg.Curves.First(x => x.Id == id) : null;
+                pick = c?.Id;
+                text = (spot == FanSpot.Game ? $"In a game ({auto.GameName})" : spot == FanSpot.Away ? "You're away" : "You're using the PC")
+                    + (c != null ? $": {c.Name}" : ": no curve picked, so each fan uses its own");
+                // it may have rested for hours: start from the temperature now, not from what it held back then
+                if (c != null && pick != autoCurve) c.Reset();
+            }
+        }
+        catch (Exception ex) { pick = null; text = "Couldn't tell what's in front: each fan uses its own curve"; if (AutoText != text) Log("automatic switching: " + ex.Message); }
+        AutoText = text;
+        if (pick == autoCurve) return false;
+        autoCurve = pick;
+        Log("automatic switching: " + (text ?? "off"));
+        return true;
     }
 
     float? PercentOf(string id) => Headers.FirstOrDefault(h => h.Id == id) is { } h ? (h.Software && h.LastPct >= 0 ? h.LastPct : h.Percent) : null;
@@ -469,9 +503,10 @@ public sealed class FanService : IDisposable
             case "Shared":
             {
                 FanCurve curve;
-                lock (cfg) curve = cfg.Curves.FirstOrDefault(x => x.Id == s.CurveId);
+                string id = autoCurve ?? s.CurveId;
+                lock (cfg) curve = cfg.Curves.FirstOrDefault(x => x.Id == id);
                 f.Temp = curve is { Kind: "Graph" or "Linear" or "Trigger" } ? solver.Temp(curve.Sensor) : null;
-                if (solver.Speed(s.CurveId) is not float v) { Lost(f, now, curve == null ? "Curve missing: 100%" : null); return; }
+                if (solver.Speed(id) is not float v) { Lost(f, now, curve == null ? "Curve missing: 100%" : null); return; }
                 f.NoTempSince = 0;
                 target = Math.Clamp(v, floor, 100);
                 f.Note = curve.Name + (f.Temp is float ft ? $" at {ft:0} °C" : "");

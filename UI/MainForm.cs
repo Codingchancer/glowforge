@@ -1675,7 +1675,7 @@ sealed class MainForm : Form, IApiHost
             }
             foreach (var c in cfg.Curves) curves.Add(c.Name);
         }
-        return new JsonObject { ["fans"] = list, ["sharedCurves"] = curves, ["canChange"] = FanService.IsAdmin, ["status"] = fans.Status };
+        return new JsonObject { ["fans"] = list, ["sharedCurves"] = curves, ["canChange"] = FanService.IsAdmin, ["status"] = fans.Status, ["automaticSwitching"] = cfg.FanAuto.Enabled ? fans.AutoText ?? "on" : "off" };
     });
 
     string IApiHost.SetFan(string fan, string mode, float? percent, string curve) => OnUi(() =>
@@ -1697,6 +1697,7 @@ sealed class MainForm : Form, IApiHost
                     break;
                 case "curve": s.Mode = "Curve"; break;
                 case "shared":
+                    if (cfg.FanAuto.Enabled && s.Mode == "Shared") { err = "Automatic switching picks the curves right now. Turn it off on the Cooling page to pick one yourself."; break; }
                     var c = cfg.Curves.FirstOrDefault(x => x.Name.Equals(curve ?? "", StringComparison.OrdinalIgnoreCase));
                     if (c == null) { err = cfg.Curves.Count == 0 ? "There are no shared curves yet." : $"There's no shared curve called \u201C{curve}\u201D. Shared curves: {string.Join(", ", cfg.Curves.Select(x => x.Name))}."; break; }
                     s.Mode = "Shared";
