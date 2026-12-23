@@ -364,7 +364,7 @@ Drivers/
   Hid.cs                SetupAPI enumeration, overlapped HID I/O
   GigabyteFusion2.cs    IT5702: feature report 0xCC; per-LED 0x58/0x59 (19 LEDs/packet), 0x34 LED-count class, 0x32 effect off, 0x20/0x28 onboard zones
   CorsairK70.cs         65-byte output reports, 3 colour planes, commit 07 28; 07 04 01 hands control back
-  GigabyteGpu.cs        NVAPI I2C 0x71, 5 zones, 80 ms throttle, NEVER 0xAA
+  GigabyteGpu.cs        NVAPI I2C 0x71, 1 colour, 4-byte writes, 12 ms throttle (62/s measured OK), NEVER 0xAA
   LampArrayDriver.cs    Windows.Devices.Lights.LampArray
   Probe.cs              --probe / --gpu / --gpu-scan
 OpenRgb/OrgbClient.cs   optional OpenRGB SDK client (off by default)

@@ -89,8 +89,10 @@ public sealed class GigabyteGpuDriver : IRgbDriver
         // until the game is closed or minimised (the newest colour goes out then)
         if (GameMode.Active && !first && !force) return false;
         long now = Environment.TickCount64;
-        if (now < nextSend) return false;   // I2C is slow: at most ~12 updates a second
-        nextSend = now + 80;
+        if (now < nextSend) return false;
+        // A write takes ~0.5 ms and the chip took 62 a second without a failure (measured 23 Dec 2026). Must stay below
+        // one 60 FPS frame: a longer wait drops whole frames (80 ms made 30 FPS Screen Ambience update at 10).
+        nextSend = now + 12;
         bool changed = first;
         for (int z = 0; z < Zones; z++) changed |= colors[z] != last[z];
         if (!changed) return false;
